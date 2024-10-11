@@ -1,13 +1,15 @@
 import math
-from enviroApi.config import Config, Compensation
+from enviroApi.config import Config, Compensation, Logger
+from typing import Union
 
 
 class sensor_calculation:
     """Class that takes raw data from Sensors and converts them into somethimg meaningfull"""
 
-    def __init__(self, config: Config, compensation: Compensation):
+    def __init__(self, config: Config, compensation: Compensation) -> None:
         self.config = Config
         self.compensation = Compensation
+        Logger.info("Initi the sensor_calculation class")
 
     def saturation_vapor_pressure(self, temp: float) -> float:
         """Calculates the saturation vapor pressure of the current temp Saturation vapor pressure (Pws) is the equilibrium water vapor pressure in a closed chamber containing liquid water

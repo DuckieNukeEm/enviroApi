@@ -127,84 +127,6 @@ class Compensation:
 
 
 @dataclass
-class Display_Limits:
-    # Define your own warning limits
-    # The limits definition follows the order of the variables array
-    # Example limits explanation for temperature:
-    # dlow =4, low = 18, normal = 28, high = 35, means
-    # [-273.15 .. 4] -> Dangerously Low
-    # (4 .. 18]      -> Low
-    # (18 .. 28]     -> Normal
-    # (28 .. 35]     -> High
-    # (35 .. MAX]    -> Dangerously High
-    # DISCLAIMER: The limits provided here are just examples and come
-    # with NO WARRANTY. The authors of this example code claim
-    # NO RESPONSIBILITY if reliance on the following values or this
-    # code in general leads to ANY DAMAGES or DEATH.
-    vlow: int
-    low: int
-    normal: int
-    high: int
-
-
-@dataclass
-class Display_Limits:
-    temperature: Display_Limits
-    pressure: Display_Limits
-    humidity: Display_Limits
-    light: Display_Limits
-    oxidising: Display_Limits
-    reducing: Display_Limits
-    nh3: Display_Limits
-    pm1: Display_Limits
-    pm25: Display_Limits
-    pm10: Display_Limits
-    noise: Display_Limits
-    co2: Display_Limits
-    voc: Display_Limits
-
-
-@dataclass
-class Display_RGB:
-    # RGB Pallet for values on the screen
-    vlow: tuple
-    low: tuple
-    normal: tuple
-    high: tuple
-    vhigh: tuple
-
-
-def load_display_config() -> tuple:
-    DL = Display_Limits(
-        {
-            "temperature": Display_Limits(4, 18, 28, 35),
-            "pressure": Display_Limits(250, 650, 1013.25, 1015),
-            "humidity": Display_Limits(20, 30, 60, 70),
-            "light": Display_Limits(-1, -1, 30000, 100000),
-            "oxidised": Display_Limits(-1, -1, 40, 50),
-            "reduced": Display_Limits(-1, -1, 450, 550),
-            "nh3": Display_Limits(-1, -1, 200, 300),
-            "pm1": Display_Limits(-1, -1, 50, 100),
-            "pm25": Display_Limits(-1, -1, 50, 100),
-            "pm10": Display_Limits(-1, -1, 50, 100),
-            "noise": Display_Limits(-1, -1, 50, 100),  # Guess
-            "c02": Display_Limits(-1, -1, 50, 100),  # Guess
-            "voc": Display_Limits(-1, -1, 50, 100),
-        }
-    )  # Guess)
-    DRGB = Display_RGB(
-        {
-            "vlow": (0, 0, 255),
-            "low": (0, 255, 255),
-            "normal": (0, 255, 0),
-            "high": (255, 255, 0),
-            "vhigh": (255, 0, 0),
-        }
-    )
-    return DL, DRGB
-
-
-@dataclass
 class Limits:
     # Define your own warning limits
     # The limits definition follows the order of the variables array
@@ -240,6 +162,48 @@ class Display_Limits:
     noise: Limits
     co2: Limits
     voc: Limits
+    cpu: Limits
+
+
+@dataclass
+class Display_RGB:
+    # RGB Pallet for values on the screen
+    vlow: tuple
+    low: tuple
+    normal: tuple
+    high: tuple
+    vhigh: tuple
+
+
+def load_display_config() -> tuple:
+    DL = Display_Limits(
+        {
+            "temperature": Limits(4, 18, 28, 35),
+            "pressure": Limits(250, 650, 1013.25, 1015),
+            "humidity": Limits(20, 30, 60, 70),
+            "light": Limits(-1, -1, 30000, 100000),
+            "oxidised": Limits(-1, -1, 40, 50),
+            "reduced": Limits(-1, -1, 450, 550),
+            "nh3": Limits(-1, -1, 200, 300),
+            "pm1": Limits(-1, -1, 50, 100),
+            "pm25": Limits(-1, -1, 50, 100),
+            "pm10": Limits(-1, -1, 50, 100),
+            "noise": Limits(-1, -1, 50, 100),  # Guess
+            "c02": Limits(-1, -1, 50, 100),  # Guess
+            "voc": Limits(-1, -1, 50, 100),
+            "cpu": Limits(20, 40, 60, 80),
+        }
+    )  # Guess)
+    DRGB = Display_RGB(
+        {
+            "vlow": (0, 0, 255),
+            "low": (0, 255, 255),
+            "normal": (0, 255, 0),
+            "high": (255, 255, 0),
+            "vhigh": (255, 0, 0),
+        }
+    )
+    return DL, DRGB
 
 
 def load_compensation(config: Config, path: [str, None]) -> dataclass:

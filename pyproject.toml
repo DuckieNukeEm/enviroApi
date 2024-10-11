@@ -17,7 +17,21 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "requests"
+    "dataclass", 
+    "os",
+    "json",
+    "typine",
+    "datetime",
+    "subprocess",
+    "logging",
+    "math",
+    #enviropi install required
+    "sgp30",
+    "smbus2",
+    "ltr559",
+    "enviroplus",
+    "bme280",
+    "pms5003"
 ]
 
 [project.urls]

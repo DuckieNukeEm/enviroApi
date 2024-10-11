@@ -1,15 +1,25 @@
-from enviroApi.config import Variable_Units
+from enviroApi.config import Variable_Units, Logger, DataLogger
 from dataclasses import dataclass
 from datetime import datetime
+import json
 
 
-@dataclass
-class Values(frozen=True):
+def ts() -> datetime:
+    """helper function that returns the current timestamp
+
+    Returns: datetime
+    """
+    return datetime.now()
+
+
+@dataclass(frozen=True)
+class Values:
     """Dataclass to hold values of sensor readings
     init:
         value (float): value of sensor reading
         timestamp (datetime): timestamp of when the value of read
-        unit (str): Unit for the balues
+        unit (str): Unit for the value stored
+        name (str): name of sensors
     Returns:
         None
     """
@@ -19,16 +29,50 @@ class Values(frozen=True):
     unit: str
     name: str
 
+    def __repr__(self):
+        return f'|{self.timestamp.strftime("%Y-%m-%d %H:%M:%S")}| {self.name} : {self.value} {self.unit}'
+
+    def __json__(self) -> str:
+        """converst the elements of Values into a json formatted string"""
+        return f'{{"name" : "{self.name}", "value" : {self.value}, "unit" : "{self.unit}", "timestamp" : "{self.timestamp.strftime("%Y-%m-%d %H:%M:%S.%f")}"}}'
+
+    def to_dict(self) -> dict:
+        """Returns a dictionary of data, with the keys as the elemets of dataclass, and values as the values of this dataclass.
+
+        Returns:
+            _type_: _description_
+        """
+        str_repr = self.__json__()
+        return json.loads(str_repr)
+
+    def to_json(self) -> str:
+        """returns a json formated string of the data stored in Values
+
+        Returns:
+            str
+        """
+        return self.__json__()
+
+    def extract(self) -> dict:
+        """Core API to allow a way to extract data from class Values
+
+        Returns:
+            dict
+        """
+        return self.to_dict()
+
 
 class SensorData:
     """Class to hold data from sensors as well as historical data"""
 
     def __init__(
+        self,
         limit_history: int = 604800,
         history_check: int = 10000,
         chunk: int = 86400,
         var_untits: Variable_Units = Variable_Units(),
     ):
+        Logger.debug("init Sensor Data")
         self.var_units = var_untits
         self.history_check = history_check
         self.limit_history = limit_history
@@ -40,23 +84,26 @@ class SensorData:
         for K in self.var_units.variables:
             # setattr(self, K, 0)
             # setattr(self, K + '_hist', [])
-            self.data[K] = Values(0.00, self.ts(), "XX", "No data available")
+            self.data[K] = Values(
+                Value=0.00, timestamp=ts(), unit="XX", name="No data available"
+            )
             self.history[K] = []
 
-    def ts(self):
-        return datetime.now()
-
-    def add_data(self, sensor, value, timestamp: datetime = self.ts()):
+    def add_data(self, sensor, value, timestamp: datetime = ts()) -> None:
         # setattr(self, sensor, value)
         self.data[sensor] = Values(
-            value, timestamp, self.var_units.Dict[sensor], sensor
+            value=value,
+            timestamp=timestamp,
+            unit=self.var_units.Dict[sensor],
+            name=sensor,
         )
         self.history[sensor] = self.history.get(sensor, []) + [self.data[sensor]]
+        DataLogger.info(self.data[sensor].to_json())
         self._check_history(sensor)
 
     def _check_history(self, sensor: str):
         if len(self.history[sensor]) > self.history_check:
-            self.history[sensor] = self.history[sensor][self.chunk :]
+            self.history[sensor] = self.history[sensor][(self.chunk) :]
 
     # def add_data(self, data):
     #    self.add_data(getattr(self.var_units, ))
@@ -94,8 +141,19 @@ class SensorData:
     def add_noise_data(self, data):
         self.add_data(self.var_units.noise, data)
 
-    def get_data(self, sensor: str):
-        return self.data.get(sensor, Values(0.00, self.ts(), "XX", "No data available"))
+    def get_log(self, sensor: str) -> Values:
+        """returns the most recent results for the sensor data
+
+        Args:
+            sensor (str): name of sensor to get data from
+
+        Returns:
+            Values: dataclass of values stored
+        """
+        return self.data.get(
+            sensor,
+            Values(Value=0.00, timestamp=ts(), unit="XX", name="No data available"),
+        )
 
     def get_logs(
         self,
@@ -120,17 +178,17 @@ class SensorData:
                 If start_index or end_index is not populated, then it will return N, N-1, N-2....N-history_length - 1 of data.
 
         Return
-            List
+            List of Values
         """
         if start_index and end_index:
             if start_index > end_index:
                 start_index, end_index = end_index, start_index
             data_len = len(self.history[sensor])
             if data_len > end_index - start_index:
-                return self.history[sensor]
+                return self.history[sensor][start_index:]
             elif end_index > data_len:
                 return self.history[sensor][start_index:]
             else:
                 return self.history.get(sensor)[start_index:end_index]
 
-        return self.history[sensor][-1 * history_length :]
+        return self.history[sensor][(-1 * history_length) :]
