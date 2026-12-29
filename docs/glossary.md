@@ -7,6 +7,9 @@ API
 API key
   A password that a program sends with each request.
 
+dBA
+  A unit of loudness, adjusted to match human hearing.
+
 Endpoint
   One address in an API that does one thing, such as `/light`.
 

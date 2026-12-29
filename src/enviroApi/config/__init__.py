@@ -37,6 +37,7 @@ class Config:
     c_or_f: str = "C"
     temp_offset: Union[float, int] = 0.0
     altitude: int = 0
+    noise_offset: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,7 @@ class Variable_Units:
         "ug/m3",
         "ug/m3",
         "ug/m3",
-        "dBa",
+        "dBA",
         "ppm",
         "ppb",
         "C",
@@ -252,6 +253,7 @@ def retrieve_config(config_path: Optional[str] = None) -> Config:
         "reset_gas_sensor_calibration", False
     )
     config_dict["enable_noise"] = config_json.get("enable_noise", False)
+    config_dict["noise_offset"] = config_json.get("noise_offset", 0.0)
     config_dict["compensation_path"] = config_json.get("compensation_path", "")
     config_dict["has_weather_cover"] = config_json.get("has_weather_cover", False)
     config_dict["city_name"] = config_json["city_name"]

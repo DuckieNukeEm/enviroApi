@@ -25,11 +25,11 @@ def test_sensors_lists_status_without_reading(make_client, drivers):
         "MICS6814": "ok",
         "PMS5003": "failed to start",
         "SGP30": "disabled in config",
-        "Microphone": "not implemented",
+        "Microphone": "disabled in config",
     }
     assert all(s["available"] == (s["status"] == "ok") for s in sensors.values())
     assert sensors["BME280"]["endpoints"] == ["/temperature", "/pressure", "/humidity"]
-    assert sensors["Microphone"]["endpoints"] == []
+    assert sensors["Microphone"]["endpoints"] == ["/noise"]
 
 
 def test_listed_endpoints_exist(make_client):

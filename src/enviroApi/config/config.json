@@ -6,6 +6,7 @@
 "enable_proxy_sensor": true,
 "enable_oxi_redux_nh3": true,
 "enable_noise": false,
+"noise_offset": 0,
 "enable_climate_and_gas_logging": false,
 "enable_particle_sensor": true,
 "enable_eco2_tvoc": false,

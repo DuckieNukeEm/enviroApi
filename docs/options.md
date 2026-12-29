@@ -20,6 +20,7 @@ enviroapi --network 192.168.1.0/24 --port 9000 --lcd --lcd-refresh 30
 | `--port` | The number after the `:` in the web address | `8000` | 1 to 65535. Below 1024 only works for root |
 | `--config` | The file that says [which sensors to use](#configjson) | The built-in one | A JSON file |
 | `--altitude` | Height above sea level in metres, for sea level pressure | `altitude` in `config.json` | -500 to 9000 |
+| `--noise` | [Allows the microphone](#microphone) | Not allowed | |
 | `--lcd` | Turns on the Enviro+'s screen | Off | |
 | `--lcd-refresh` | Seconds between screen updates. Needs `--lcd` | `60` | 1 to 3600 (1 hour) |
 | `--db` | File to save readings in | Not saved | A file path |
@@ -38,6 +39,7 @@ In the settings file they're set like this:
 | `ENVIROAPI_ALTITUDE=50` | `--altitude` |
 | `ENVIROAPI_HISTORY_OPTIONS="--db /var/lib/enviroapi/history.db --log-interval 60 --keep-days 365"` | Saved readings. Leave empty to turn off |
 | `ENVIROAPI_LCD_OPTIONS="--lcd --lcd-refresh 60"` | Screen. Leave empty to turn off |
+| `ENVIROAPI_NOISE_OPTIONS="--noise"` | Microphone. Leave empty to not allow it |
 | `ENVIROAPI_API_KEY=your-key` | API key. Leave empty to turn off |
 
 ## Network
@@ -61,9 +63,15 @@ Without a key, anyone on your allowed network can read the sensors and turn on t
 
 The key isn't encrypted on its way to the Pi, so don't reuse a password from elsewhere.
 
+## Microphone
+
+The microphone measures how loud it is. **Sound is never saved, logged or sent.** It's held in memory for under a second to work out the level, and only that number is kept.
+
+If you allow it, the microphone is on whenever enviroApi starts, and [can be turned off and on](using-the-api.md#delete-noise) by anyone who can use your API. If you don't, nobody can turn it on through the API.
+
 ## Screen
 
-The screen shows the latest reading from every working sensor. Temperature is [corrected for the Pi's heat](understanding-readings.md#temperature). Gas appears only while its heater is on, and `--` means a sensor couldn't be read.
+The screen shows the latest reading from every working sensor. Temperature is [corrected for the Pi's heat](understanding-readings.md#temperature). Gas and noise appear only while they're turned on, and `--` means a sensor couldn't be read.
 
 The colours come from example limits in the original project: blue is very low, green is normal and red is very high. **They aren't health or safety limits.**
 
@@ -91,6 +99,8 @@ Run `./setup.sh restart` after changing it.
 | `enable_oxi_redux_nh3` | Uses the gas sensor |
 | `enable_particle_sensor` | Uses the PMS5003 particle sensor |
 | `enable_eco2_tvoc` | Uses an SGP30. This also needs [its driver](troubleshooting.md#the-sgp30-is-not-available) |
+| `enable_noise` | `true` allows the microphone, the same as `--noise` |
+| `noise_offset` | Added to every noise level, in dB, to [correct it](understanding-readings.md#noise) |
 | `altitude` | Used when `--altitude` isn't given. It starts as 23, from the original project |
 
-The other settings are left over from the original project and do nothing yet. That includes `enable_display` (use `--lcd`), `enable_noise`, `temp_offset`, `celsius_or_fahrenheit`, `city_name` and `time_zone`.
+The other settings are left over from the original project and do nothing yet. That includes `enable_display` (use `--lcd`), `temp_offset`, `celsius_or_fahrenheit`, `city_name` and `time_zone`.

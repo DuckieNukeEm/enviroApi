@@ -30,8 +30,7 @@ def test_every_option_is_explained():
 
 def test_every_reading_is_explained():
     names = set(re.findall(r"`([\w.]+)`", PAGES["understanding-readings"]))
-    # The microphone isn't implemented
-    assert set(Variable_Units().variables) - {"noise"} <= names
+    assert set(Variable_Units().variables) <= names
 
 
 def test_every_page_is_listed():

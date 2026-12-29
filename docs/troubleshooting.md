@@ -62,6 +62,14 @@ It's a separate add-on, and off by default:
 2. Set `enable_eco2_tvoc` to `true` in [config.json](options.md#configjson).
 3. Restart with `./setup.sh restart`.
 
+### The microphone doesn't work
+
+- `disabled in config` in `/sensors` means it isn't allowed. Run `./setup.sh configure` to allow it.
+- `failed to start` usually means your account isn't in the `audio` group. See [Permission denied](#permission-denied).
+- If the log says `No input device matching 'adau7002'` and the group is right, the microphone isn't turned on. Add `dtoverlay=adau7002-simple` to the end of `/boot/firmware/config.txt`, then restart the Pi.
+- `PortAudio library not found` in the log means a part is missing. Run `sudo apt install libportaudio2`.
+- If `/noise` works but `readings` is empty, it's turned off. [Turn it on](using-the-api.md#post-noise).
+
 ## The screen stays dark
 
 1. Check that it's on: run `./setup.sh configure`.
@@ -81,6 +89,8 @@ If it still says a group is missing, someone who can use `sudo` can add your acc
 ```
 sudo usermod -aG i2c,gpio,dialout,spi your-name
 ```
+
+For the microphone, add `audio` to the list too.
 
 ## Problems running setup.sh
 

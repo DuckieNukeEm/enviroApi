@@ -39,8 +39,8 @@ COMMANDS = {
     'cp "$FAKE_PIP" "$3/bin/python"; exit; fi\n'
     f'exec {sys.executable} "$@"',
 }
-# Network, port, altitude, save, interval, days, LCD, refresh, new API key
-ANSWERS = ["192.168.7.9/24", "9000", "150", "y", "30", "90", "y", "5", "y"]
+# Network, port, altitude, save, interval, days, LCD, refresh, microphone, new API key
+ANSWERS = ["192.168.7.9/24", "9000", "150", "y", "30", "90", "y", "5", "y", "y"]
 
 
 def write_script(path, script):
@@ -137,6 +137,7 @@ def test_install_configure_and_uninstall(system):
     history = f'"--db {system.state}/history.db --log-interval 30 --keep-days 90"'
     assert first["ENVIROAPI_HISTORY_OPTIONS"] == history
     assert first["ENVIROAPI_LCD_OPTIONS"] == '"--lcd --lcd-refresh 5"'
+    assert first["ENVIROAPI_NOISE_OPTIONS"] == '"--noise"'
     assert system.settings.stat().st_mode & 0o777 == 0o600
     key = first["ENVIROAPI_API_KEY"]
     assert len(key) >= 20 and key in output
@@ -150,14 +151,15 @@ def test_install_configure_and_uninstall(system):
     # Accepting everything keeps every setting
     system.run("configure", "--yes")
     assert system.saved() == first
-    # Changes the port, turns off history, the LCD and the key
-    answers = ["", "9001", "", "n", "n", "n", "n"]
+    # Changes the port, turns off history, the LCD, the microphone and the key
+    answers = ["", "9001", "", "n", "n", "n", "n", "n"]
     system.run("configure", answers=answers, ACTIVE="active", PORT_USER="itself")
     changed = system.saved()
     assert changed["ENVIROAPI_PORT"] == "9001"
     assert changed["ENVIROAPI_NETWORK"] == first["ENVIROAPI_NETWORK"]
     assert changed["ENVIROAPI_HISTORY_OPTIONS"] == '""'
     assert changed["ENVIROAPI_LCD_OPTIONS"] == '""'
+    assert changed["ENVIROAPI_NOISE_OPTIONS"] == '""'
     assert changed["ENVIROAPI_API_KEY"] == ""
 
     assert "CPU" in system.run("status")
@@ -269,12 +271,24 @@ def test_missing_groups_are_explained(user):
     }
     output = user.run("status", **groups)
     assert "gpio" in output and "restart the Pi" in output and "usermod" not in output
-    assert "stay dark" in user.run("configure", answers=[""] * 6 + ["y", "", "n"])
+    assert "stay dark" in user.run("configure", answers=[""] * 6 + ["y", "", "", "n"])
+
+
+def test_microphone_needs(user, tmp_path):
+    cards = tmp_path / "cards"
+    cards.write_text("0 [Headphones]")
+    answers = ["user"] + [""] * 7 + ["y", ""]
+    output = user.run(answers=answers, ENVIROAPI_SOUND_CARDS=str(cards))
+    assert "dtoverlay=adau7002-simple" in output
+    assert "usermod -aG spi,audio " in output
+    # Nothing is said about it unless it's allowed
+    output = user.run("configure", answers=[""] * 7 + ["n", ""])
+    assert "audio" not in output
 
 
 def test_invalid_answers_are_asked_again(user):
     answers = ["home", "10.0.0.0/8", "web", "80", "8080", "", "", "0", "10"]
-    answers += ["", "y", "3601", "3600", "n"]
+    answers += ["", "y", "3601", "3600", "", "n"]
     output = user.run("--user", answers=answers)
     assert "is not an IPv4 address" in output
     assert "Use 1024 or higher" in output

@@ -20,7 +20,7 @@ from enviroApi.math import sensor_calculation
 from enviroApi.options import Options
 
 GAS_DEFAULT_SECONDS = 86400  # 1 day
-GAS_MAX_SECONDS = 31536000  # 1 year
+MAX_ON_SECONDS = 31536000  # 1 year
 HISTORY_MAX_ROWS = 10000
 UNITS = Variable_Units()
 ENDPOINTS = {
@@ -30,6 +30,7 @@ ENDPOINTS = {
     "MICS6814": ["/gas"],
     "PMS5003": ["/particles"],
     "SGP30": ["/air-quality"],
+    "Microphone": ["/noise"],
 }
 
 
@@ -41,6 +42,8 @@ async def lifespan(app: FastAPI):
     config = retrieve_config(options.config)
     if options.altitude is not None:
         config = replace(config, altitude=options.altitude)
+    if options.noise:
+        config = replace(config, enable_noise=True)
     state.api_key = options.api_key
     state.sensors = Sensors(config)
     state.sensor_data = SensorData()
@@ -292,7 +295,7 @@ class AllReadings(Readings):
 
 @router.get("/readings", response_model=AllReadings)
 def all_readings(request: Request) -> dict:
-    """Returns a fresh reading from every working sensor (gas only if it's on)
+    """Returns a fresh reading from every working sensor that's on
 
     One that can't be read is listed in failed, and doesn't stop the others.
     """
@@ -319,7 +322,7 @@ class SensorList(BaseModel):
 def list_sensors(request: Request) -> dict:
     """Lists every sensor this project knows, and whether it started with the server
 
-    It takes no readings. The gas sensor counts as available while its heater is off.
+    It takes no readings. Gas and noise count as available while they're turned off.
     """
     return {
         "sensors": [
@@ -453,7 +456,7 @@ def turn_on_gas(
     duration: int = Query(
         GAS_DEFAULT_SECONDS,
         gt=0,
-        le=GAS_MAX_SECONDS,
+        le=MAX_ON_SECONDS,
         description="Seconds to keep the gas sensor on, including its warm up",
     ),
 ) -> dict:
@@ -497,6 +500,70 @@ def gas(request: Request) -> dict:
                 raise HTTPException(503, "Failed to read the gas sensor")
             for reading in readings:
                 request.app.state.sensor_data.add(reading)
+    return {**status, "readings": [reading.to_dict() for reading in readings]}
+
+
+class NoiseStatus(BaseModel):
+    on: bool
+    off_in_seconds: Optional[int]
+
+
+class NoiseReadings(NoiseStatus):
+    readings: list[Reading]
+
+
+def _microphone(request: Request):
+    sensors = request.app.state.sensors
+    if UNITS.noise not in sensors.available:
+        raise HTTPException(503, "Microphone is not available")
+    return sensors.microphone
+
+
+@router.post("/noise", response_model=NoiseStatus)
+def turn_on_noise(
+    request: Request,
+    duration: Optional[int] = Query(
+        None,
+        gt=0,
+        le=MAX_ON_SECONDS,
+        description="Seconds to stay on. Without it, stays on until it's turned off",
+    ),
+) -> dict:
+    """Turns on the microphone. This only works if it was allowed during setup"""
+    microphone = _microphone(request)
+    microphone.turn_on(duration)
+    return microphone.status()
+
+
+@router.delete("/noise", response_model=NoiseStatus)
+def turn_off_noise(request: Request) -> dict:
+    """Turns off the microphone, until it's turned on or the server restarts"""
+    microphone = _microphone(request)
+    # Waits for a reading in progress, so nothing is listening after this
+    with request.app.state.sensor_lock:
+        microphone.turn_off()
+    return microphone.status()
+
+
+@router.get("/noise", response_model=NoiseReadings)
+def noise(request: Request) -> dict:
+    """Returns the microphone's state, and how loud it is now (in dBA) if it's on
+
+    The level is an estimate, over half a second. Sound isn't recorded.
+    """
+    state = request.app.state
+    microphone = _microphone(request)
+    readings = []
+    with state.sensor_lock:
+        status = microphone.status()
+        if status["on"]:
+            try:
+                readings = state.sensors.observe_noise_sensor()
+            except READ_ERRORS as error:
+                Logger.error("Failed to read the microphone: %s", error)
+                raise HTTPException(503, "Failed to read the microphone")
+            for reading in readings:
+                state.sensor_data.add(reading)
     return {**status, "readings": [reading.to_dict() for reading in readings]}
 
 

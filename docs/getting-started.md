@@ -46,7 +46,7 @@ It's running. Sensors:
   MICS6814    ok                    nh3, oxi, redux
   PMS5003     ok                    pm1, pm2.5, pm10
   SGP30       disabled in config    co2, voc
-  Microphone  not implemented       noise
+  Microphone  disabled in config    noise
 
 Open this on a device in 192.168.1.0/24: http://raspberry.pi:8000/docs or http://localhost:8000/docs for local.
 
@@ -54,7 +54,7 @@ Note: raspberry.pi is the ip address of your raspberry pi.
 
 ```
 
-It's normal for the last two sensors not to be `ok`. The SGP30 is a separate add-on, and the microphone isn't supported yet.
+It's normal for the last two sensors not to be `ok`. The SGP30 is a separate add-on, and the microphone is only used if you allow it.
 
 ## 4. See your first reading
 

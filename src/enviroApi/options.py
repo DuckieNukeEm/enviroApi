@@ -31,6 +31,7 @@ class Options:
     port: int = DEFAULT_PORT
     config: Optional[str] = None  # None uses the built-in config.json
     altitude: Optional[float] = None  # None uses the value from config.json
+    noise: bool = False  # True allows the microphone, whatever config.json says
     lcd: bool = False
     lcd_refresh: int = DEFAULT_SECONDS
     db: Optional[str] = None  # None doesn't save history
@@ -111,6 +112,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=_number(-500, 9000, float),
         metavar="METRES",
         help="height above sea level, for sea level pressure (default: config.json's)",
+    )
+    parser.add_argument(
+        "--noise",
+        action="store_true",
+        help="allow the microphone, to measure how loud it is. Sound isn't recorded",
     )
     parser.add_argument(
         "--lcd", action="store_true", help="show readings on the LCD screen"

@@ -1,6 +1,6 @@
 # enviroApi
 
-An API for the sensors on a Pimoroni Enviro+ and Raspberry Pi: temperature, humidity, pressure, light, particles and gas. It can also save readings over time, and show them on the Enviro+'s LCD.
+An API for the sensors on a Pimoroni Enviro+ and Raspberry Pi: temperature, humidity, pressure, light, particles, gas and noise. It can also save readings over time, and show them on the Enviro+'s LCD.
 
 **This is not a safety device.** Don't use it in place of a smoke, gas or carbon monoxide alarm.
 
@@ -24,7 +24,7 @@ It asks whether to install for the whole Pi (needs `sudo`) or only you, and a fe
 
 - [Getting started](docs/getting-started.md), for beginners
 - [Installing, updating and removing](docs/install.md)
-- [Options](docs/options.md): network, port, LCD, saved readings and API key
+- [Options](docs/options.md): network, port, LCD, microphone, saved readings and API key
 - [Using the API](docs/using-the-api.md): every endpoint, with examples
 - [Understanding the readings](docs/understanding-readings.md): what they mean, and when to be concerned
 - [Troubleshooting](docs/troubleshooting.md)

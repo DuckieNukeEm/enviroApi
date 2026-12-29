@@ -117,7 +117,7 @@ sudo install -D -m 644 src/enviroApi/config/config.json /etc/enviroapi/config.js
 sudo install -m 600 deploy/enviroapi.env /etc/default/enviroapi
 sudo useradd --system --user-group --no-create-home \
     --home-dir /nonexistent --shell /usr/sbin/nologin enviroapi
-sed -e "s|@GROUPS@|i2c gpio dialout spi|" -e "s|@APP@|/opt/enviroapi|" \
+sed -e "s|@GROUPS@|i2c gpio dialout spi audio|" -e "s|@APP@|/opt/enviroapi|" \
     -e "s|@SETTINGS@|/etc/default/enviroapi|" -e "s|@CONFIG@|/etc/enviroapi/config.json|" \
     deploy/enviroapi.service.in | sudo tee /etc/systemd/system/enviroapi.service
 sudoedit /etc/default/enviroapi
@@ -142,6 +142,7 @@ Your user needs access to the hardware, through these groups:
 | Gas | `i2c`, `gpio` |
 | Particles | `gpio`, `dialout` |
 | LCD screen | `spi`, `gpio` |
+| Microphone | `audio` |
 
 To add yourself to one, see [Permission denied](troubleshooting.md#permission-denied).
 

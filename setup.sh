@@ -23,11 +23,12 @@ TEXT
 
 SERVICE=enviroapi
 MAX_KEEP_DAYS=36500
-GROUPS_NEEDED="i2c gpio dialout spi"
+GROUPS_NEEDED="i2c gpio dialout spi audio"
 # A virtual environment that happens to be active isn't used
 PYTHON=${ENVIROAPI_PYTHON:-/usr/bin/python3}
 # The tests set these, so they don't touch the real system
 ROOT=${ENVIROAPI_ROOT:-}
+SOUND_CARDS=${ENVIROAPI_SOUND_CARDS:-/proc/asound/cards}
 SYSTEM_APP=$ROOT/opt/enviroapi
 SYSTEM_UNIT=$ROOT/etc/systemd/system/enviroapi.service
 USER_APP=$HOME/.local/share/enviroapi
@@ -251,7 +252,7 @@ word_after() {
 load_settings() {
     network=127.0.0.1 port=8000 altitude=0 api_key=
     history=y db=$STATE/history.db log_interval=60 keep_days=365
-    lcd=n lcd_refresh=60
+    lcd=n lcd_refresh=60 noise=n
     settings_exist=
     if ! privileged test -e "$SETTINGS"; then
         local suggested
@@ -275,6 +276,9 @@ load_settings() {
                 value_or db "$(word_after --db "$value")"
                 value_or log_interval "$(word_after --log-interval "$value")"
                 value_or keep_days "$(word_after --keep-days "$value")"
+                ;;
+            ENVIROAPI_NOISE_OPTIONS)
+                [[ " $value " == *" --noise "* ]] && noise=y || noise=n
                 ;;
             ENVIROAPI_LCD_OPTIONS)
                 [[ " $value " == *" --lcd "* ]] && lcd=y || lcd=n
@@ -335,6 +339,16 @@ ask_settings() {
     fi
 
     say ""
+    say "The Enviro+'s microphone can measure how loud it is. Sound is never recorded or"
+    say "sent, only the level. If you say no, nobody can turn the microphone on."
+    if confirm "Allow the microphone?" "$noise"; then
+        noise=y
+        check_microphone
+    else
+        noise=n
+    fi
+
+    say ""
     say "An API key is a password that every request has to include."
     if [[ -n $api_key ]]; then
         confirm "Keep your current API key?" y || api_key=
@@ -346,9 +360,10 @@ ask_settings() {
 }
 
 write_settings() {
-    local history_options= lcd_options=
+    local history_options= lcd_options= noise_options=
     [[ $history == n ]] || history_options="--db $db --log-interval $log_interval --keep-days $keep_days"
     [[ $lcd == n ]] || lcd_options="--lcd --lcd-refresh $lcd_refresh"
+    [[ $noise == n ]] || noise_options=--noise
     # Keeps the comments from the example file
     while IFS= read -r line; do
         case $line in
@@ -357,6 +372,7 @@ write_settings() {
             ENVIROAPI_ALTITUDE=*) line="ENVIROAPI_ALTITUDE=$altitude" ;;
             ENVIROAPI_HISTORY_OPTIONS=*) line="ENVIROAPI_HISTORY_OPTIONS=\"$history_options\"" ;;
             ENVIROAPI_LCD_OPTIONS=*) line="ENVIROAPI_LCD_OPTIONS=\"$lcd_options\"" ;;
+            ENVIROAPI_NOISE_OPTIONS=*) line="ENVIROAPI_NOISE_OPTIONS=\"$noise_options\"" ;;
             ENVIROAPI_API_KEY=*) line="ENVIROAPI_API_KEY=$api_key" ;;
         esac
         printf '%s\n' "$line"
@@ -392,6 +408,16 @@ check_hardware() {
     say "Done"
 }
 
+check_microphone() {
+    if ! grep -q adau7002 "$SOUND_CARDS" 2>/dev/null; then
+        say "  The microphone isn't turned on. Someone who can use sudo should add this line to"
+        say "  /boot/firmware/config.txt, then restart the Pi: dtoverlay=adau7002-simple"
+    fi
+    if ! /sbin/ldconfig -p | grep -q libportaudio; then
+        say "  A part it needs is missing. To add it, run: sudo apt install libportaudio2"
+    fi
+}
+
 enable_interface() {
     if ! command -v raspi-config >/dev/null; then
         say "Turn it on in your system's settings."
@@ -415,6 +441,8 @@ check_groups() {
     current=" $(service_groups) "
     member=" $(id -nG "$(id -un)") "
     for group in $GROUPS_NEEDED; do
+        # Only needed if you allowed the microphone
+        [[ $group != audio || $noise == y ]] || continue
         if [[ $member != *" $group "* ]]; then
             missing+=",$group"
         elif [[ $current != *" $group "* ]]; then
@@ -428,6 +456,7 @@ check_groups() {
     [[ $missing$stale != *gpio* ]] || say "  gpio      gas, particles and the LCD"
     [[ $missing$stale != *dialout* ]] || say "  dialout   particles"
     [[ $missing$stale != *spi* ]] || say "  spi       the LCD"
+    [[ $missing$stale != *audio* ]] || say "  audio     the microphone"
     if [[ $missing ]]; then
         say "To fix this, someone who can use sudo should run the following, then restart the Pi:"
         say "  sudo usermod -aG ${missing#,} $(id -un)"

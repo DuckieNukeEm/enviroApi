@@ -25,6 +25,9 @@ dependencies = [
     "enviroplus",
     "pimoroni-bme280",
     "pms5003",
+    # Microphone
+    "sounddevice",
+    "numpy",
     # LCD
     "st7735",
     "pillow",

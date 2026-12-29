@@ -47,6 +47,9 @@ Allow up to 30 seconds. Requests take turns using the sensors, and a failing par
 | [`GET /gas`](#get-gas) | Gas sensor state and readings |
 | [`POST /gas`](#post-gas) | Turns the gas sensor on |
 | [`DELETE /gas`](#delete-gas) | Turns the gas sensor off |
+| [`GET /noise`](#get-noise) | Microphone state and noise level |
+| [`POST /noise`](#post-noise) | Turns the microphone on |
+| [`DELETE /noise`](#delete-noise) | Turns the microphone off |
 | [`GET /air-quality`](#get-air-quality) | eCO2 and TVOC, with an SGP30 |
 | [`GET /history`](#get-history) | Saved readings |
 
@@ -100,13 +103,12 @@ Lists every sensor enviroApi knows about. This shows two of them:
 | `ok` | It started. It could still fail later, or be unplugged |
 | `disabled in config` | It's turned off in [config.json](options.md#configjson) |
 | `failed to start` | It wasn't found, or its driver is missing. The [log](troubleshooting.md#read-the-log) says why |
-| `not implemented` | enviroApi can't use it yet |
 
 This is decided when enviroApi starts, so restart it after plugging in a sensor.
 
 ### `GET /readings`
 
-Returns a new reading from every working sensor. Gas is included only while its heater is on.
+Returns a new reading from every working sensor. Gas and noise are included only while they're turned on.
 
 ```json
 {
@@ -188,6 +190,43 @@ Turns the heater off now. It does no harm if it's already off. Despite its name,
 curl -X DELETE http://enviropi1.local:8000/gas
 ```
 
+### `GET /noise`
+
+Returns whether the microphone is on, and how loud it is now if so:
+
+```json
+{
+  "on": true,
+  "off_in_seconds": null,
+  "readings": [
+    {"name": "noise", "value": 42.3, "unit": "dBA", "timestamp": "2026-12-29 10:15:00.123456"}
+  ]
+}
+```
+
+It listens for less than a second, works out the [level](understanding-readings.md#noise), and discards the sound. `off_in_seconds` is `null` if it stays on until you turn it off. While it's off, `readings` is empty, and noise isn't saved or shown on the screen.
+
+All three `/noise` calls return a 503 unless you [allowed the microphone](options.md#microphone).
+
+### `POST /noise`
+
+Turns the microphone on until you turn it off. To turn it on for a set time, give a `duration` in seconds, up to 31536000 (1 year).
+
+```
+curl -X POST http://enviropi1.local:8000/noise
+curl -X POST 'http://enviropi1.local:8000/noise?duration=3600'
+```
+
+If you allowed it, it's already on whenever enviroApi starts.
+
+### `DELETE /noise`
+
+Turns the microphone off, until you turn it on or enviroApi restarts. To keep it off for good, run `./setup.sh configure` and don't allow it. This doesn't delete any readings.
+
+```
+curl -X DELETE http://enviropi1.local:8000/noise
+```
+
 ### `GET /air-quality`
 
 Returns `co2` and `voc` in a `readings` list. It needs an SGP30, which isn't part of the Enviro+.
@@ -244,6 +283,6 @@ An error has a status code, and usually a `detail` that explains it:
 ## For programs and AI tools
 
 - `/openapi.json` describes every endpoint in a standard format.
-- `GET` never changes anything. `POST /gas` and `DELETE /gas` switch a physical heater, so call them only when asked to.
+- `GET` never changes anything. `POST` and `DELETE` on `/gas` switch a physical heater, and on `/noise` a microphone, so call them only when asked to.
 - Asking once a minute is plenty for most uses.
 - Don't present these readings as calibrated, or as proof that air is safe. Include the cautions in [Understanding the readings](understanding-readings.md).

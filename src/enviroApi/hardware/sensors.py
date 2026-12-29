@@ -1,7 +1,7 @@
 import logging
 import time
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable
 
 from enviroApi.config import Config, Variable_Units, Logger
 from enviroApi.data import Values
@@ -17,7 +17,6 @@ PMS5003_WARM_UP_SECONDS = 30
 STATUS_OK = "ok"
 STATUS_DISABLED = "disabled in config"
 STATUS_FAILED = "failed to start"
-STATUS_NOT_IMPLEMENTED = "not implemented"
 
 # What a driver raises when a reading fails
 READ_ERRORS = (OSError, RuntimeError, ValueError)
@@ -25,16 +24,13 @@ READ_ERRORS = (OSError, RuntimeError, ValueError)
 
 @dataclass(frozen=True)
 class Device:
-    """A piece of hardware, and the variables it measures
-
-    setup is None if there's no code for the device yet. scans take a new reading.
-    """
+    """A piece of hardware, and the variables it measures. scans take a new reading"""
 
     name: str
     variables: tuple
     enabled: bool
-    setup: Optional[Callable[[], None]]
-    scans: tuple = ()
+    setup: Callable[[], None]
+    scans: tuple
 
 
 class Sensors:
@@ -113,15 +109,18 @@ class Sensors:
                 self._enable_eco2_tvoc_sensor,
                 (self.scan_eco2_tvoc_sensor,),
             ),
-            # TO DO need to implement a class to connect noise sensors
-            Device("Microphone", (units.noise,), config.enable_noise, None),
+            Device(
+                "Microphone",
+                (units.noise,),
+                config.enable_noise,
+                self._enable_microphone,
+                (self.scan_noise_sensor,),
+            ),
         )
         self.status = {device.name: self._start(device) for device in self.devices}
 
     def _start(self, device: Device) -> str:
         """Sets up a device, marks its variables available, and returns its status"""
-        if device.setup is None:
-            return STATUS_NOT_IMPLEMENTED
         if not device.enabled:
             return STATUS_DISABLED
         try:
@@ -183,12 +182,14 @@ class Sensors:
         lines.set_value(offset, Value.ACTIVE if on else Value.INACTIVE)
 
     def _is_active(self, name: str) -> bool:
-        """Gas readings mean nothing while the heater is off, so they don't count"""
+        """Whether a variable can be read now. Gas and noise can be turned off"""
         units = self.var_unit
         if name not in self.available:
             return False
         if name in (units.reducing, units.oxidising, units.nh3):
             return self.gas_heater.is_on
+        if name == units.noise:
+            return self.microphone.is_on
         return True
 
     def _enable_particle_sensor(self):
@@ -205,6 +206,11 @@ class Sensors:
         # Without this it never measures. It reports 400 ppm and 0 ppb for about 15s
         self.sgp30.command("init_air_quality")
 
+    def _enable_microphone(self):
+        from enviroApi.hardware.mic import Microphone
+
+        self.microphone = Microphone(self.config.noise_offset)
+
     def _store(self, name: str, value: float) -> None:
         self.Data[name] = Values(value=value, unit=self.var_unit.Dict[name], name=name)
 
@@ -215,7 +221,7 @@ class Sensors:
         return [d for d in self.devices if self._is_active(d.variables[0])]
 
     def scan_sensors(self) -> None:
-        """Takes a new reading from every available sensor (gas only if it's on)"""
+        """Takes a new reading from every available sensor that's on"""
         for device in self._active_devices():
             for scan in device.scans:
                 scan()
@@ -239,7 +245,7 @@ class Sensors:
         return readings, failed
 
     def read_sensors(self) -> list:
-        """Returns the last reading from every available sensor (gas only if it's on)"""
+        """Returns the last reading from every available sensor that's on"""
         return self._read(
             *(name for name in self.var_unit.variables if self._is_active(name))
         )
@@ -394,11 +400,12 @@ class Sensors:
         self.scan_eco2_tvoc_sensor()
         return self.read_eco2_tvoc_sensor()
 
-    def scan_sound_sensor(self):
-        pass
+    def scan_noise_sensor(self) -> None:
+        self._store(self.var_unit.noise, self.microphone.measure())
 
-    def read_sound_sensor(self) -> list:
-        pass
+    def read_noise_sensor(self) -> list:
+        return self._read(self.var_unit.noise)
 
-    def observe_sound_sensor(self) -> list:
-        pass
+    def observe_noise_sensor(self) -> list:
+        self.scan_noise_sensor()
+        return self.read_noise_sensor()

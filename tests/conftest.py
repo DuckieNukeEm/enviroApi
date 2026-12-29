@@ -3,6 +3,7 @@
 import sys
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from enviroApi.hardware import sensors as sensors_module
@@ -45,6 +46,29 @@ class FakePMS5003:
         return SimpleNamespace(pm_ug_per_m3=values.__getitem__)
 
 
+class FakeInputStream:
+    """A microphone that hears a steady tone"""
+
+    amplitude = 0.01
+    frequency = 1000
+
+    def __init__(self, callback, samplerate, **settings):
+        self._callback = callback
+        self._rate = samplerate
+
+    def start(self):
+        times = np.arange(self._rate) / self._rate
+        tone = self.amplitude * np.sin(2 * np.pi * self.frequency * times)
+        for chunk in np.split(tone.astype("float32"), 100):
+            self._callback(chunk.reshape(-1, 1), len(chunk), None, None)
+
+    def abort(self):
+        pass
+
+    def close(self):
+        pass
+
+
 @pytest.fixture
 def drivers(monkeypatch, tmp_path):
     heater = []  # every state the heater pin has been set to
@@ -69,10 +93,17 @@ def drivers(monkeypatch, tmp_path):
         "gpiod": SimpleNamespace(line=line_module),
         "gpiod.line": line_module,
         "enviroplus": SimpleNamespace(gas=gas),
+        "sounddevice": SimpleNamespace(
+            InputStream=type("Stream", (FakeInputStream,), {}),
+            PortAudioError=type("PortAudioError", (Exception,), {}),
+            check_input_settings=lambda **settings: None,
+        ),
         "pms5003": SimpleNamespace(PMS5003=FakePMS5003),
     }
     for name, fake in fakes.items():
         monkeypatch.setitem(sys.modules, name, fake)
+    # It keeps the driver it was first imported with
+    monkeypatch.delitem(sys.modules, "enviroApi.hardware.mic", raising=False)
 
     cpu_file = tmp_path / "cpu_temp"
     cpu_file.write_text("45000\n")

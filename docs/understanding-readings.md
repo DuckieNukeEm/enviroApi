@@ -18,6 +18,7 @@ These are inexpensive sensors that haven't been calibrated. They're good at show
 | `pm1`, `pm2.5`, `pm10` | Particles in the air | µg/m³ (`ug/m3`) | Trends and rough levels |
 | `nh3`, `oxi`, `redux` | Gases | kΩ (`kOhms`) | Trends only |
 | `co2`, `voc` | Estimated air quality | `ppm`, `ppb` | Trends only |
+| `noise` | How loud it is | `dBA` | Trends and rough levels |
 | `cpu` | The Pi's processor | °C (`C`) | Levels and trends |
 
 ## Temperature
@@ -139,6 +140,31 @@ These need an SGP30, which isn't part of the Enviro+.
 **What makes it wrong:** it always reads 400 ppm and 0 ppb for about 15 seconds after starting. Alcohol, cooking and cleaning products raise `co2` even when there's no extra carbon dioxide. The sensor is designed to be read every second to learn what clean air is, and enviroApi reads it less often, so expect it to drift.
 
 **When to be concerned:** a steady rise suggests that a room needs fresh air. For real CO2 levels, use a sensor that measures CO2 directly (called NDIR or photoacoustic).
+
+## Noise
+
+**What it measures:** how loud the room sounds to a person, as one number. The microphone listens for half a second and works out the overall loudness. Sound isn't recorded.
+
+**The unit, dBA:** decibels, adjusted for human hearing. Our ears are less sensitive to very low and very high sounds, so those count for less. Every 10 dBA up sounds roughly twice as loud.
+
+**Typical:**
+
+| dBA | Like |
+|---|---|
+| 30 | A whisper, or a quiet bedroom |
+| 40 to 50 | A quiet room or office |
+| 60 | Normal conversation |
+| 70 | A vacuum cleaner |
+| 85 and above | Loud machinery. You have to raise your voice to be heard |
+
+**What makes it wrong:**
+
+- It isn't calibrated, and could be off by several dB. To correct it, compare it with a sound meter or a phone app in a steady noise, then put the difference in `noise_offset` in [config.json](options.md#configjson). If the meter says 50 and `/noise` says 46, use `4`.
+- The microphone has a little noise of its own, so very quiet rooms can read too high.
+- A case, a fan (including the particle sensor's) or wind on the microphone changes it.
+- Each reading is a moment. Saved once a minute, it misses short sounds in between.
+
+**When to be concerned:** loud noise for a long time can damage hearing for good. The US workplace safety institute, NIOSH, recommends [no more than 85 dBA over 8 hours](https://www.cdc.gov/niosh/bulletin/2016/noise.html), and halving the time for every 3 dBA more. For everyday life, the US Environmental Protection Agency identified an average of 70 dB over 24 hours. Don't rely on these readings to decide whether you need hearing protection: if you have to shout to be heard, you do.
 
 ## CPU
 

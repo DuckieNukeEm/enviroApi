@@ -40,12 +40,12 @@ setup.sh ── systemd ── enviroapi command (server.py, options.py)
 | `enviroApi.server` | The `enviroapi` command, and the network check |
 | `enviroApi.api` | Endpoints, and starting and stopping everything (`lifespan`) |
 | `enviroApi.background` | Runs a task repeatedly in a thread |
-| `enviroApi.hardware` | Sensors, gas heater and LCD |
+| `enviroApi.hardware` | Sensors, gas heater, microphone and LCD |
 | `enviroApi.data` | Readings, recent ones in memory (`SensorData`) and saved ones in SQLite (`history`) |
 | `enviroApi.math` | Corrections and derived values |
 | `enviroApi.config` | `config.json`, variable names and units |
 
-`src/combined.py` and `src/Northcliff_AQI_Monitor_Gen.py` are the original scripts, kept for reference. `mic.py` and the commented-out code in `math` aren't used.
+`src/combined.py` and `src/Northcliff_AQI_Monitor_Gen.py` are the original scripts, kept for reference. The commented-out code in `math` isn't used.
 
 ## Rules to keep
 
@@ -95,6 +95,9 @@ setup.sh ── systemd ── enviroapi command (server.py, options.py)
    :members: Device, Sensors
 
 .. automodule:: enviroApi.hardware.gas_heater
+   :members:
+
+.. automodule:: enviroApi.hardware.mic
    :members:
 
 .. automodule:: enviroApi.hardware.display
