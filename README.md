@@ -1,60 +1,35 @@
 # enviroApi
-an API that is built ontop of the enviropi envirment
 
+An API for the sensors on a Pimoroni Enviro+ and Raspberry Pi: temperature, humidity, pressure, light, particles and gas. It can also save readings over time, and show them on the Enviro+'s LCD.
 
-THe bulk of the logic was already done via this repo: https://github.com/roscoe81/enviro-monitor/tree/master
-However, becuase of the setup, it wasn't really friendly to easy modification, so parsing it into seperate files, and then building it ontop of it
+**This is not a safety device.** Don't use it in place of a smoke, gas or carbon monoxide alarm.
 
+## Quick start
 
-## Install
-On a Raspberry Pi with the Enviro+ set up, inside your virtualenv:
+On a Raspberry Pi with the Enviro+ attached, in this folder:
 
-    pip install -e '.[dev]'
+    ./setup.sh
 
-## Run
+It asks a few questions, installs enviroApi, and starts it now and whenever the Pi starts. Then open the address it shows, such as `http://enviropi1.local:8000/docs`, or run:
 
-    uvicorn enviroApi.api:app --port 8000
-    curl http://127.0.0.1:8000/temperature
+    curl http://127.0.0.1:8000/readings
 
-Add `--host 0.0.0.0` to reach it from other devices. There is no authentication, so only do that on a network you trust.
-
-`/temperature` returns the `raw` reading, the `cpu` temperature, and `cpu_corrected`: the raw reading adjusted for heat from the CPU.
-The correction factor (2.25) is a starting point, so check it against a real thermometer.
-
-### Other sensors
-Each request takes a fresh reading. A sensor that is missing, disabled or fails to read returns a 503.
-
-| Endpoint | Returns |
+| To | Run |
 |---|---|
-| `/cpu` | CPU temperature |
-| `/pressure` | Air pressure, not adjusted for altitude |
-| `/humidity` | Relative humidity, not corrected for heat from the CPU |
-| `/light` | Light level |
-| `/particles` | PM1, PM2.5 and PM10, as a list in `readings` |
-| `/air-quality` | eCO2 and TVOC, as a list in `readings` |
+| Change settings | `./setup.sh configure` |
+| Check it | `./setup.sh status` |
+| Remove it | `./setup.sh uninstall` |
 
-`/air-quality` needs an SGP30, its driver, and `enable_eco2_tvoc` set to `true` in `config.json`.
-It reads 400 ppm and 0 ppb for about 15 seconds after the server starts.
+## Documentation
 
-### Gas sensor
-The gas sensor has a heater, which stays off until you turn it on:
+- [Getting started](docs/getting-started.md), for beginners
+- [Installing, updating and removing](docs/install.md)
+- [Options](docs/options.md): network, port, LCD, saved readings and API key
+- [Using the API](docs/using-the-api.md): every endpoint, with examples
+- [Understanding the readings](docs/understanding-readings.md): what they mean, and when to be concerned
+- [Troubleshooting](docs/troubleshooting.md)
+- [For developers](docs/developers.md): structure, tests, and building these pages as a website
 
-    curl -X POST http://127.0.0.1:8000/gas                 # on for a day (86400 seconds)
-    curl -X POST 'http://127.0.0.1:8000/gas?duration=7200' # on for 2 hours
-    curl http://127.0.0.1:8000/gas                         # state and readings
+## Credits
 
-`duration` includes the warm up, which takes 6000 seconds. Don't rely on readings until `warm` is true.
-Posting again restarts the duration without losing the warm up. The sensor also turns off when the server stops.
-
-Sensors that can't be opened are logged as a warning and skipped. Your user needs these groups:
-
-| Sensor | Groups |
-|---|---|
-| Temperature, pressure, humidity, light | `i2c` |
-| Gas | `i2c`, `gpio` |
-| Particles | `gpio`, `dialout` |
-
-## Test
-The tests use fake drivers, so they run without the hardware.
-
-    pytest
+Most of the original logic comes from [roscoe81/enviro-monitor](https://github.com/roscoe81/enviro-monitor). It's split into separate files here, so it's easier to change.

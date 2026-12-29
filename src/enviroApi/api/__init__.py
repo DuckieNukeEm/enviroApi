@@ -1,43 +1,169 @@
+import secrets
+import sqlite3
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import datetime
+from enum import Enum
 from threading import Lock
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.security import APIKeyHeader
+from pydantic import BaseModel, ConfigDict
 
+from enviroApi.background import Repeater
 from enviroApi.config import Logger, Variable_Units, retrieve_config
 from enviroApi.data import SensorData, Values
-from enviroApi.hardware.sensors import Sensors
+from enviroApi.data.history import History
+from enviroApi.hardware.sensors import READ_ERRORS, Sensors
 from enviroApi.math import sensor_calculation
+from enviroApi.options import Options
 
 GAS_DEFAULT_SECONDS = 86400  # 1 day
 GAS_MAX_SECONDS = 31536000  # 1 year
+HISTORY_MAX_ROWS = 10000
 UNITS = Variable_Units()
+ENDPOINTS = {
+    "CPU": ["/cpu"],
+    "BME280": ["/temperature", "/pressure", "/humidity"],
+    "LTR559": ["/light"],
+    "MICS6814": ["/gas"],
+    "PMS5003": ["/particles"],
+    "SGP30": ["/air-quality"],
+}
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Connects to the hardware when the server starts, rather than on import"""
+    state = app.state
+    options = getattr(state, "options", None) or Options()
     config = retrieve_config()
-    app.state.sensors = Sensors(config)
-    app.state.sensor_data = SensorData()
-    app.state.calculation = sensor_calculation(config)
+    if options.altitude is not None:
+        config = replace(config, altitude=options.altitude)
+    state.api_key = options.api_key
+    state.sensors = Sensors(config)
+    state.sensor_data = SensorData()
+    state.calculation = sensor_calculation(config)
     # Requests run in threads, but the sensors share one I2C bus
-    app.state.sensor_lock = Lock()
-    yield
-    if app.state.sensors.var_unit.nh3 in app.state.sensors.available:
-        app.state.sensors.gas_heater.turn_off()
+    state.sensor_lock = Lock()
+    state.history = _open_history(options)
+    display = _open_display() if options.lcd else None
+
+    repeaters = []
+    if state.history:
+        repeaters.append(
+            Repeater("Saving history", options.log_interval, lambda: _log(state))
+        )
+    if display:
+        repeaters.append(
+            Repeater("LCD", options.lcd_refresh, lambda: _refresh(state, display))
+        )
+    for repeater in repeaters:
+        repeater.start()
+    try:
+        yield
+    finally:
+        for repeater in repeaters:
+            repeater.stop()
+        if UNITS.nh3 in state.sensors.available:
+            state.sensors.gas_heater.turn_off()
+        if display:
+            display.turn_off()
+        if state.history:
+            state.history.close()
 
 
-app = FastAPI(title="enviroApi", lifespan=lifespan)
+def _open_history(options: Options) -> Optional[History]:
+    if options.db is None:
+        return None
+    try:
+        return History(options.db, options.keep_days)
+    except (OSError, sqlite3.Error) as error:
+        Logger.error("Not saving history, can't open %s: %s", options.db, error)
+        return None
+
+
+def _open_display():
+    try:
+        # Imported here, so the API doesn't need the LCD's drivers unless it's on
+        from enviroApi.hardware.display import Display
+
+        return Display()
+    except (Exception, SystemExit) as error:
+        # gpiodevice raises SystemExit when it can't get a pin
+        Logger.error("LCD unavailable: %s", error)
+        return None
+
+
+def _observe_available(state) -> tuple:
+    """Takes a reading from every working sensor. Returns them and the failed devices"""
+    with state.sensor_lock:
+        readings, failed = state.sensors.observe_available()
+        for reading in readings:
+            state.sensor_data.add(reading)
+    return readings, failed
+
+
+def _log(state) -> None:
+    readings, _ = _observe_available(state)
+    state.history.add(readings)
+
+
+def _refresh(state, display) -> None:
+    readings, failed = _observe_available(state)
+    values = {reading.name: reading.value for reading in readings}
+    if UNITS.temperature in values and UNITS.cpu in values:
+        values[UNITS.temperature] = state.calculation.adjust_temperature(
+            values[UNITS.temperature], values[UNITS.cpu]
+        )
+    values.update({name: None for device in failed for name in device.variables})
+    display.show(
+        [
+            (name, values[name], unit)
+            for name, unit in UNITS.Dict.items()
+            if name in values
+        ]
+    )
+
+
+def _check_api_key(
+    request: Request,
+    key: Optional[str] = Depends(
+        APIKeyHeader(
+            name="X-API-Key",
+            auto_error=False,
+            description="Only needed if the server was given a key",
+        )
+    ),
+) -> None:
+    expected = request.app.state.api_key
+    if expected and not secrets.compare_digest((key or "").encode(), expected.encode()):
+        raise HTTPException(401, "Missing or wrong X-API-Key header")
+
+
+app = FastAPI(
+    title="enviroApi",
+    description="Readings from the sensors on an Enviro+. **This is not a safety "
+    "device**: don't use it in place of a smoke, gas or carbon monoxide alarm.",
+    lifespan=lifespan,
+)
+router = APIRouter(
+    dependencies=[Depends(_check_api_key)],
+    responses={
+        401: {"description": "The API key is missing or wrong"},
+        503: {"description": "The sensor is missing, disabled or can't be read"},
+    },
+)
 
 
 @app.get("/")
 async def root():
+    """Shows that the API is running. It never needs an API key"""
     return {"message": "Hello World"}
 
 
-@app.get("/temperature")
+@router.get("/temperature")
 def temperature(request: Request) -> dict:
     """Takes a fresh reading, and returns it raw and corrected for the CPU's heat"""
     state = request.app.state
@@ -83,6 +209,17 @@ class Reading(BaseModel):
     unit: str
     timestamp: str
 
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "name": "pressure",
+                "value": 1013.2,
+                "unit": "hPa",
+                "timestamp": "2026-12-29 10:15:00.123456",
+            }
+        }
+    )
+
 
 class Readings(BaseModel):
     readings: list[Reading]
@@ -99,7 +236,7 @@ def _observe(request: Request, label: str, sensor: str, *names: str) -> list[dic
     with state.sensor_lock:
         try:
             readings = getattr(state.sensors, f"observe_{sensor}_sensor")()
-        except (OSError, RuntimeError, ValueError) as error:
+        except READ_ERRORS as error:
             Logger.error("Failed to read the %s: %s", label, error)
             raise HTTPException(503, f"Failed to read the {label}")
         for reading in readings:
@@ -107,31 +244,31 @@ def _observe(request: Request, label: str, sensor: str, *names: str) -> list[dic
     return [reading.to_dict() for reading in readings]
 
 
-@app.get("/cpu", response_model=Reading)
+@router.get("/cpu", response_model=Reading)
 def cpu_temperature(request: Request) -> dict:
     """Returns the temperature of the Raspberry Pi's CPU"""
     return _observe(request, "CPU temperature", "cpu", UNITS.cpu)[0]
 
 
-@app.get("/pressure", response_model=Reading)
+@router.get("/pressure", response_model=Reading)
 def pressure(request: Request) -> dict:
     """Returns the air pressure, not adjusted for altitude"""
     return _observe(request, "Pressure sensor (BME280)", "pressure", UNITS.pressure)[0]
 
 
-@app.get("/humidity", response_model=Reading)
+@router.get("/humidity", response_model=Reading)
 def humidity(request: Request) -> dict:
     """Returns the relative humidity, not corrected for the CPU's heat"""
     return _observe(request, "Humidity sensor (BME280)", "humidity", UNITS.humidity)[0]
 
 
-@app.get("/light", response_model=Reading)
+@router.get("/light", response_model=Reading)
 def light(request: Request) -> dict:
     """Returns the light level"""
     return _observe(request, "Light sensor (LTR559)", "light", UNITS.light)[0]
 
 
-@app.get("/particles", response_model=Readings)
+@router.get("/particles", response_model=Readings)
 def particles(request: Request) -> dict:
     """Returns the PM1, PM2.5 and PM10 particle levels"""
     names = (UNITS.pm01, UNITS.pm025, UNITS.pm10)
@@ -140,12 +277,155 @@ def particles(request: Request) -> dict:
     }
 
 
-@app.get("/air-quality", response_model=Readings)
+@router.get("/air-quality", response_model=Readings)
 def air_quality(request: Request) -> dict:
     """Returns the equivalent CO2 and volatile organic compound levels"""
     names = (UNITS.co2, UNITS.voc)
     return {
         "readings": _observe(request, "Air quality sensor (SGP30)", "eco2_tvoc", *names)
+    }
+
+
+class AllReadings(Readings):
+    failed: list[str]
+
+
+@router.get("/readings", response_model=AllReadings)
+def all_readings(request: Request) -> dict:
+    """Returns a fresh reading from every working sensor (gas only if it's on)
+
+    One that can't be read is listed in failed, and doesn't stop the others.
+    """
+    readings, failed = _observe_available(request.app.state)
+    return {
+        "readings": [reading.to_dict() for reading in readings],
+        "failed": [device.name for device in failed],
+    }
+
+
+class SensorInfo(BaseModel):
+    device: str
+    available: bool
+    status: str
+    variables: list[str]
+    endpoints: list[str]
+
+
+class SensorList(BaseModel):
+    sensors: list[SensorInfo]
+
+
+@router.get("/sensors", response_model=SensorList)
+def list_sensors(request: Request) -> dict:
+    """Lists every sensor this project knows, and whether it started with the server
+
+    It takes no readings. The gas sensor counts as available while its heater is off.
+    """
+    return {
+        "sensors": [
+            {**device, "endpoints": ENDPOINTS.get(device["device"], [])}
+            for device in request.app.state.sensors.list_devices()
+        ]
+    }
+
+
+class Climate(BaseModel):
+    temperature: Reading
+    humidity: Reading
+    dew_point: Reading
+    sea_level_pressure: Reading
+    altitude: float
+
+
+@router.get("/climate", response_model=Climate)
+def climate(request: Request) -> dict:
+    """Returns temperature and humidity corrected for the CPU's heat, the dew point,
+    and the pressure adjusted from the configured altitude (in metres) to sea level
+    """
+    state = request.app.state
+    sensors = state.sensors
+    if not sensors.available.issuperset((UNITS.temperature, UNITS.cpu)):
+        raise HTTPException(503, "Climate needs the BME280 and the CPU temperature")
+    calculation = state.calculation
+    with state.sensor_lock:
+        try:
+            raw = [
+                sensors.observe_temperature_sensor()[0],
+                sensors.observe_humidity_sensor()[0],
+                sensors.observe_pressure_sensor()[0],
+                sensors.observe_cpu_sensor()[0],
+            ]
+            raw_temp, raw_humidity, raw_pressure, cpu = [r.value for r in raw]
+            temp = calculation.adjust_temperature(raw_temp, cpu)
+            humidity = calculation.adjust_humidity(raw_temp, raw_humidity, temp)
+            # Fails if the humidity is 0, which only a faulty sensor reports
+            dew_point = calculation.dew_point(temp, humidity)
+        except READ_ERRORS as error:
+            Logger.error("Failed to read the climate: %s", error)
+            raise HTTPException(503, "Failed to read the climate sensors")
+        for reading in raw:
+            state.sensor_data.add(reading)
+
+    def result(name: str, value: float, unit: str) -> dict:
+        return Values(value, unit, name, raw[0].timestamp).to_dict()
+
+    return {
+        "temperature": result("temperature", temp, UNITS.temperature_unit),
+        "humidity": result("humidity", humidity, UNITS.humidity_unit),
+        "dew_point": result("dew_point", dew_point, UNITS.temperature_unit),
+        "sea_level_pressure": result(
+            "sea_level_pressure",
+            calculation.sea_level_pressure(raw_pressure, temp),
+            UNITS.pressure_unit,
+        ),
+        "altitude": calculation.config.altitude,
+    }
+
+
+SensorName = Enum("SensorName", {name: name for name in UNITS.variables}, type=str)
+
+
+class SavedReading(BaseModel):
+    time: datetime
+    value: float
+
+
+class SavedReadings(BaseModel):
+    sensor: str
+    unit: str
+    readings: list[SavedReading]
+
+
+@router.get("/history", response_model=SavedReadings)
+def history(
+    request: Request,
+    sensor: SensorName,
+    start: Optional[datetime] = Query(
+        None, description="Earliest time, such as 2026-12-29T10:00:00Z"
+    ),
+    end: Optional[datetime] = Query(None, description="Latest time"),
+    limit: int = Query(1000, gt=0, le=HISTORY_MAX_ROWS),
+) -> dict:
+    """Returns saved readings, oldest first, with times in UTC
+
+    With start, they're the first ones from then on. Otherwise they're the most recent.
+    A start or end without a time zone is in the Pi's local time. Values are as
+    measured, not corrected for the CPU's heat.
+    """
+    saved = request.app.state.history
+    if saved is None:
+        raise HTTPException(503, "History is not being saved")
+    try:
+        rows = saved.query(sensor.value, start, end, limit)
+    except sqlite3.Error as error:
+        Logger.error("Failed to read the history: %s", error)
+        raise HTTPException(503, "Failed to read the history")
+    except (OverflowError, ValueError, OSError):
+        raise HTTPException(422, "start or end is out of range")
+    return {
+        "sensor": sensor.value,
+        "unit": UNITS.Dict[sensor.value],
+        "readings": [{"time": time, "value": value} for time, value in rows],
     }
 
 
@@ -167,7 +447,7 @@ def _gas_sensors(request: Request) -> Sensors:
     return sensors
 
 
-@app.post("/gas", response_model=GasStatus)
+@router.post("/gas", response_model=GasStatus)
 def turn_on_gas(
     request: Request,
     duration: int = Query(
@@ -190,7 +470,19 @@ def turn_on_gas(
     return heater.status()
 
 
-@app.get("/gas", response_model=GasReadings)
+@router.delete("/gas", response_model=GasStatus)
+def turn_off_gas(request: Request) -> dict:
+    """Turns off the gas sensor now. It has to warm up again next time"""
+    heater = _gas_sensors(request).gas_heater
+    try:
+        heater.turn_off()
+    except (OSError, RuntimeError) as error:
+        Logger.error("Failed to turn off the gas heater: %s", error)
+        raise HTTPException(503, "Failed to turn off the gas sensor")
+    return heater.status()
+
+
+@router.get("/gas", response_model=GasReadings)
 def gas(request: Request) -> dict:
     """Returns the gas sensor's state, with fresh readings if it's on"""
     sensors = _gas_sensors(request)
@@ -206,3 +498,6 @@ def gas(request: Request) -> dict:
             for reading in readings:
                 request.app.state.sensor_data.add(reading)
     return {**status, "readings": [reading.to_dict() for reading in readings]}
+
+
+app.include_router(router)

@@ -1,6 +1,7 @@
 import logging
 import time
-from typing import Callable
+from dataclasses import dataclass
+from typing import Callable, Optional
 
 from enviroApi.config import Config, Variable_Units, Logger
 from enviroApi.data import Values
@@ -10,6 +11,28 @@ from enviroApi.hardware.gas_heater import GasHeater
 CPU_TEMP_PATH = "/sys/class/thermal/thermal_zone0/temp"
 # Time for the BME280 to finish its first measurement after being set up
 BME280_SETTLE_SECONDS = 0.5
+
+STATUS_OK = "ok"
+STATUS_DISABLED = "disabled in config"
+STATUS_FAILED = "failed to start"
+STATUS_NOT_IMPLEMENTED = "not implemented"
+
+# What a driver raises when a reading fails
+READ_ERRORS = (OSError, RuntimeError, ValueError)
+
+
+@dataclass(frozen=True)
+class Device:
+    """A piece of hardware, and the variables it measures
+
+    setup is None if there's no code for the device yet. scans take a new reading.
+    """
+
+    name: str
+    variables: tuple
+    enabled: bool
+    setup: Optional[Callable[[], None]]
+    scans: tuple = ()
 
 
 class Sensors:
@@ -40,33 +63,85 @@ class Sensors:
 
     def _sensor_initialization(self):
         units = self.var_unit
-        self._enable(self._enable_cpu_temp, units.cpu)
-        self._enable(
-            self._enable_bme280, units.temperature, units.pressure, units.humidity
+        config = self.config
+        self.devices = (
+            Device(
+                "CPU",
+                (units.cpu,),
+                True,
+                self._enable_cpu_temp,
+                (self.scan_cpu_sensor,),
+            ),
+            Device(
+                "BME280",
+                (units.temperature, units.pressure, units.humidity),
+                True,
+                self._enable_bme280,
+                (
+                    self.scan_temperature_sensor,
+                    self.scan_pressure_sensor,
+                    self.scan_humidity_sensor,
+                ),
+            ),
+            Device(
+                "LTR559",
+                (units.light,),
+                config.enable_proxy_sensor,
+                self._enable_light_sensor,
+                (self.scan_light_sensor,),
+            ),
+            Device(
+                "MICS6814",
+                (units.nh3, units.oxidising, units.reducing),
+                config.enable_oxi_redux_nh3,
+                self._enable_gas_sensor,
+                (self.scan_gas_sensor,),
+            ),
+            Device(
+                "PMS5003",
+                (units.pm01, units.pm025, units.pm10),
+                config.enable_particle_sensor,
+                self._enable_particle_sensor,
+                (self.scan_particle_sensor,),
+            ),
+            Device(
+                "SGP30",
+                (units.co2, units.voc),
+                config.enable_eco2_tvoc,
+                self._enable_eco2_tvoc_sensor,
+                (self.scan_eco2_tvoc_sensor,),
+            ),
+            # TO DO need to implement a class to connect noise sensors
+            Device("Microphone", (units.noise,), config.enable_noise, None),
         )
-        if self.config.enable_proxy_sensor:
-            self._enable(self._enable_light_sensor, units.light)
-        if self.config.enable_oxi_redux_nh3:
-            self._enable(
-                self._enable_gas_sensor, units.reducing, units.oxidising, units.nh3
-            )
-        if self.config.enable_particle_sensor:
-            self._enable(
-                self._enable_particle_sensor, units.pm01, units.pm025, units.pm10
-            )
-        if self.config.enable_eco2_tvoc:
-            self._enable(self._enable_eco2_tvoc_sensor, units.co2, units.voc)
-        # TO DO need to implement a class to connect noise sensors
+        self.status = {device.name: self._start(device) for device in self.devices}
 
-    def _enable(self, setup: Callable[[], None], *names: str) -> None:
-        """Runs a sensor's setup, and marks its readings available if it worked"""
+    def _start(self, device: Device) -> str:
+        """Sets up a device, marks its variables available, and returns its status"""
+        if device.setup is None:
+            return STATUS_NOT_IMPLEMENTED
+        if not device.enabled:
+            return STATUS_DISABLED
         try:
-            setup()
+            device.setup()
         except (Exception, SystemExit) as error:
             # gpiodevice raises SystemExit when it can't get a pin
-            self.logger.warning("%s unavailable: %s", ", ".join(names), error)
-        else:
-            self.available.update(names)
+            self.logger.warning("%s unavailable: %s", device.name, error)
+            return STATUS_FAILED
+        self.available.update(device.variables)
+        return STATUS_OK
+
+    def list_devices(self) -> list:
+        """Returns every known device and whether it works, without taking readings"""
+        return [
+            {
+                "device": device.name,
+                "available": self.status[device.name] == STATUS_OK,
+                "status": self.status[device.name],
+                "variables": list(device.variables),
+            }
+            for device in self.devices
+        ]
 
     # Drivers are imported here, so a missing one only disables its own sensor
 
@@ -133,22 +208,32 @@ class Sensors:
     def _read(self, *names: str) -> list:
         return [self.Data.get(name) for name in names]
 
+    def _active_devices(self) -> list:
+        return [d for d in self.devices if self._is_active(d.variables[0])]
+
     def scan_sensors(self) -> None:
         """Takes a new reading from every available sensor (gas only if it's on)"""
-        units = self.var_unit
-        scans = {
-            units.cpu: self.scan_cpu_sensor,
-            units.temperature: self.scan_temperature_sensor,
-            units.pressure: self.scan_pressure_sensor,
-            units.humidity: self.scan_humidity_sensor,
-            units.light: self.scan_light_sensor,
-            units.nh3: self.scan_gas_sensor,
-            units.pm01: self.scan_particle_sensor,
-            units.co2: self.scan_eco2_tvoc_sensor,
-        }
-        for name, scan in scans.items():
-            if self._is_active(name):
+        for device in self._active_devices():
+            for scan in device.scans:
                 scan()
+
+    def observe_available(self) -> tuple:
+        """Like observe_sensors, but a device that fails doesn't stop the others
+
+        Returns:
+            a list of readings, and a list of the Devices that failed
+        """
+        readings, failed = [], []
+        for device in self._active_devices():
+            try:
+                for scan in device.scans:
+                    scan()
+            except READ_ERRORS as error:
+                self.logger.error("Failed to read the %s: %s", device.name, error)
+                failed.append(device)
+            else:
+                readings.extend(self._read(*device.variables))
+        return readings, failed
 
     def read_sensors(self) -> list:
         """Returns the last reading from every available sensor (gas only if it's on)"""

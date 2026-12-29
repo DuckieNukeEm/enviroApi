@@ -25,10 +25,19 @@ dependencies = [
     "enviroplus",
     "pimoroni-bme280",
     "pms5003",
+    # LCD
+    "st7735",
+    "pillow",
+    "fonts",
+    "font-roboto",
 ]
+
+[project.scripts]
+enviroapi = "enviroApi.server:main"
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
+docs = ["sphinx", "myst-parser", "furo"]
 # enable_eco2_tvoc also needs Pimoroni's sgp30 driver, which is not installed by default
 
 [tool.setuptools.packages.find]

@@ -20,27 +20,10 @@ class sensor_calculation:
             temp (float): temperature, in celscius
 
         Return:
-            saturation vapor pressure
-
-        Source:
-            https://docs.vaisala.com/r/M211280EN-D/en-US/GUID-37BB534A-95E5-46A5-A1C3-03F4A51F879D
+            saturation vapor pressure (in hPa)
         """
-        theta = temp - (
-            0.49313580 * math.pow(temp, 0)
-            + -0.0046094296 * math.pow(temp, 1)
-            + 0.000013746454 * math.pow(temp, 2)
-            + -0.000000012743214 * math.pow(temp, 3)
-        )
-        svp = (
-            temp
-            - 5 * 6.5459673 * math.log(theta)
-            + (-0.58002206 * math.pow(10, 4) * math.pow(theta, -1))
-            + (0.13914993 * 10 * math.pow(theta, 0))
-            + (-0.48640239 * 0.1 * math.pow(theta, 1))
-            + (0.41764768 * 0.0001 * math.pow(theta, 2))
-            + (-0.14452093 * math.pow(10, -7) * math.pow(theta, 3))
-        )
-        return svp
+        # Buck equation, https://en.wikipedia.org/wiki/Arden_Buck_equation
+        return 6.1121 * math.exp((18.678 - temp / 234.5) * (temp / (257.14 + temp)))
 
     def water_vapor_pressure(self, temp: float, relative_humidity: float) -> float:
         """calculate the water vapor pressures
@@ -54,17 +37,8 @@ class sensor_calculation:
 
         https://en.wikipedia.org/wiki/Vapour_pressure_of_water
         """
-        # the below uses the formula from  https://docs.vaisala.com/r/M211280EN-D/en-US/GUID-37BB534A-95E5-46A5-A1C3-03F4A51F879D
-        # wvp = relative_humidity * self.saturation_vapor_pressure(temp)
         relative_humidity = self.relative_humidity(relative_humidity)  # Just in case
-        wvp = (
-            relative_humidity
-            * 0.61121
-            * math.exp((18.678 - temp / 234.5) * (temp / (257.14 + temp)))
-            * 10
-        )
-
-        return wvp
+        return relative_humidity * self.saturation_vapor_pressure(temp)
 
     def relative_humidity(self, raw_humidity: float) -> float:
         """Takes the raw input from the source system (bme280) and converts it to relative humidity
@@ -134,6 +108,30 @@ class sensor_calculation:
         dp = (243.04 * lmd) / (17.625 - lmd)
 
         return dp
+
+    def adjust_humidity(
+        self, temp: float, relative_humidity: float, adjusted_temp: float
+    ) -> float:
+        """Converts relative humidity measured at temp to what it is at adjusted_temp
+
+        The heat from the CPU warms the air at the sensor. That lowers its relative
+        humidity, but not the amount of water in it.
+
+        Returns:
+            float: relative humidity (in %), at most 100
+        """
+        wvp = self.water_vapor_pressure(temp, relative_humidity)
+        return min(100 * wvp / self.saturation_vapor_pressure(adjusted_temp), 100.0)
+
+    def sea_level_pressure(self, pressure: float, temp: float) -> float:
+        """Converts pressure to its sea level equivalent, as weather reports do
+
+        Args:
+            pressure (float): pressure measured at the config's altitude (in hPa)
+            temp (float): air temperature (in C)
+        """
+        drop = 0.0065 * self.config.altitude
+        return pressure * math.pow(1 - drop / (temp + drop + 273.15), -5.257)
 
     def adjust_temperature(
         self,

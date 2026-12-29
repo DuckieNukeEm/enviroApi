@@ -73,3 +73,20 @@ def drivers(monkeypatch, tmp_path):
     monkeypatch.setattr(sensors_module, "CPU_TEMP_PATH", str(cpu_file))
     monkeypatch.setattr(sensors_module, "BME280_SETTLE_SECONDS", 0)
     return SimpleNamespace(cpu_file=cpu_file, heater=heater, **fakes)
+
+
+@pytest.fixture
+def make_client(drivers, monkeypatch):
+    """Starts the API with the given Options"""
+    from fastapi.testclient import TestClient
+
+    from enviroApi.api import app
+    from enviroApi.options import Options
+
+    monkeypatch.setattr(app.state, "options", None, raising=False)
+
+    def make(**options):
+        app.state.options = Options(**options)
+        return TestClient(app)
+
+    return make

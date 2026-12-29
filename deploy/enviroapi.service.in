@@ -1,0 +1,20 @@
+# setup.sh replaces the names between @ signs, and installs this as
+# /etc/systemd/system/enviroapi.service
+[Unit]
+Description=enviroApi, readings from the Enviro+ over HTTP
+After=network.target
+
+[Service]
+User=@USER@
+# Access to the sensors and the LCD
+SupplementaryGroups=@GROUPS@
+EnvironmentFile=@SETTINGS@
+# systemd creates /var/lib/enviroapi, for the saved history
+StateDirectory=enviroapi
+ExecStart=@BIN@/enviroapi --network ${ENVIROAPI_NETWORK} --port ${ENVIROAPI_PORT} --altitude ${ENVIROAPI_ALTITUDE} $ENVIROAPI_HISTORY_OPTIONS $ENVIROAPI_LCD_OPTIONS
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

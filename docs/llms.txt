@@ -1,0 +1,16 @@
+# enviroApi
+
+> An HTTP API for the sensors on a Pimoroni Enviro+ attached to a Raspberry Pi. Built with FastAPI. Default port 8000. Responses are JSON.
+
+A running server describes every endpoint at /openapi.json. GET requests never change anything. POST /gas and DELETE /gas switch a physical heater, so only call them when the user asks. The sensors are uncalibrated: never present readings as proof that air is safe, or as a replacement for smoke, gas or carbon monoxide alarms.
+
+## Pages
+
+- [Getting started](getting-started.md): step-by-step first setup for beginners
+- [Installing](install.md): install, update, back up and uninstall, with setup.sh or by hand
+- [Options](options.md): every option, its default and allowed values, and config.json
+- [Using the API](using-the-api.md): every endpoint, with examples, responses and error codes
+- [Understanding the readings](understanding-readings.md): units, typical values, causes of error and when to be concerned
+- [Troubleshooting](troubleshooting.md): symptoms, causes and fixes
+- [Glossary](glossary.md): plain-language definitions
+- [For developers](developers.md): structure, rules, adding a sensor, tests and code reference

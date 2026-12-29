@@ -16,13 +16,12 @@ def ts() -> datetime:
 @dataclass(frozen=True)
 class Values:
     """Dataclass to hold values of sensor readings
-    init:
+
+    Args:
         value (float): value of sensor reading
         unit (str): Unit for the value stored
         name (str): name of sensors
         timestamp (datetime): when the value was read. Defaults to now
-    Returns:
-        None
     """
 
     value: float
@@ -64,12 +63,16 @@ class Values:
 
 
 class SensorData:
-    """Class to hold data from sensors as well as historical data"""
+    """Class to hold data from sensors as well as historical data
+
+    This is kept in memory, so it's limited to recent readings. enviroApi.data.history
+    saves readings for longer.
+    """
 
     def __init__(
         self,
-        limit_history: int = 604800,
-        chunk: int = 86400,
+        limit_history: int = 1000,
+        chunk: int = 100,
         var_untits: Variable_Units = Variable_Units(),
     ):
         Logger.debug("init Sensor Data")
