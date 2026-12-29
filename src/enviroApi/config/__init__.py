@@ -1,8 +1,8 @@
 import os
 import json
 import importlib.resources as ilr
-from typing import Union
-from dataclass import dataclass
+from typing import Optional, Union
+from dataclasses import dataclass
 import logging
 
 # Defining two types of Logger one for the core running of the system, and another for the datalogging
@@ -10,18 +10,20 @@ logging.basicConfig(
     format="%(levelname)s:%(asctime)s:%(funcName)s:%(message)s", level=logging.DEBUG
 )
 Logger = logging.getLogger("envirolog")
-logging.basicConfig(format="%(asctime)s:%(message)s", level=logging.info)
 DataLogger = logging.getLogger("datalog")
+DataLogger.setLevel(logging.INFO)
+DataLogger.propagate = False  # keep readings out of the core log format
+if not DataLogger.handlers:
+    _data_handler = logging.StreamHandler()
+    _data_handler.setFormatter(logging.Formatter("%(asctime)s:%(message)s"))
+    DataLogger.addHandler(_data_handler)
 
 
-@dataclass
-class Config(frozen=True):
-    c_or_f: str = "C"
-    temp_offset: Union[float, int] = 0.0
-    altitude: int = 0
+@dataclass(frozen=True)
+class Config:
     enable_display: bool
     compensation_path: str
-    enable_proxy_Sensors: bool
+    enable_proxy_sensor: bool
     enable_climate_and_gas_logging: bool
     enable_particle_sensor: bool
     enable_oxi_redux_nh3: bool
@@ -32,12 +34,14 @@ class Config(frozen=True):
     has_weather_cover: bool
     city_name: str
     time_zone: str
+    c_or_f: str = "C"
+    temp_offset: Union[float, int] = 0.0
+    altitude: int = 0
 
 
-@dataclass
+@dataclass(frozen=True)
 class Variable_Units:
-    # TO DO need to check the units for cos and voc
-    variables: list = [
+    variables: tuple = (
         "light",
         "temperature",
         "pressure",
@@ -49,11 +53,11 @@ class Variable_Units:
         "pm2.5",
         "pm10",
         "noise",
-        "c02",
+        "co2",
         "voc",
         "cpu",
-    ]
-    units: list = [
+    )
+    units: tuple = (
         "Lux",
         "C",
         "hPa",
@@ -65,11 +69,10 @@ class Variable_Units:
         "ug/m3",
         "ug/m3",
         "dBa",
-        "kOhms",
-        "kOhms",
+        "ppm",
+        "ppb",
         "C",
-    ]
-    Dict: dict = dict(zip(variables, units))
+    )
     light: str = variables[0]
     light_unit: str = units[0]
     temperature: str = variables[1]
@@ -84,10 +87,10 @@ class Variable_Units:
     reducing_unit: str = units[5]
     nh3: str = variables[6]
     nh3_unit: str = units[6]
-    pm1: str = variables[7]
-    pm1_unit: str = units[7]
-    pm25: str = variables[8]
-    pm25_unit: str = units[8]
+    pm01: str = variables[7]
+    pm01_unit: str = units[7]
+    pm025: str = variables[8]
+    pm025_unit: str = units[8]
     pm10: str = variables[9]
     pm10_unit: str = units[9]
     noise: str = variables[10]
@@ -95,9 +98,14 @@ class Variable_Units:
     co2: str = variables[11]
     co2_unit: str = units[11]
     voc: str = variables[12]
-    voc_unit: str = (units[12],)
-    cpu: str = (variables[13],)
+    voc_unit: str = units[12]
+    cpu: str = variables[13]
     cpu_unit: str = units[13]
+
+    @property
+    def Dict(self) -> dict:
+        """Maps each variable name to its unit"""
+        return dict(zip(self.variables, self.units))
 
 
 @dataclass
@@ -240,23 +248,25 @@ def load_compensation(config: Config, path: [str, None]) -> dataclass:
     return Comp_Class
 
 
-def retrieve_config(config_path: [str, None]) -> dataclass:
+def retrieve_config(config_path: Optional[str] = None) -> Config:
     """loads a config file from a json
 
     Args:
         config_path (str): path to json that holds the config file. If None, will load the default JSON value.
+            A path that does not exist raises FileNotFoundError.
 
     Returns:
         returns a dataclass with the config as attributes
     """
 
-    if os.path.exists(config_path):
-        with open(os.path(config_path), "r") as f:
-            config = json.loads(f.read())
-            print("Retrieved Config", config)
+    if config_path is not None:
+        with open(config_path, "r") as f:
+            config_json = json.load(f)
     else:
-        with ilr.open_text("enviroApi", "config.json") as file:
-            config_json = json.load(file)
+        config_json = json.loads(
+            ilr.files("enviroApi.config").joinpath("config.json").read_text()
+        )
+    Logger.info("Retrieved Config %s", config_json)
     config_dict = {}
     config_dict["c_or_f"] = config_json["celsius_or_fahrenheit"]
     config_dict["temp_offset"] = config_json["temp_offset"]

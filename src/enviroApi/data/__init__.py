@@ -1,7 +1,8 @@
 from enviroApi.config import Variable_Units, Logger, DataLogger
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 import json
+from typing import Optional
 
 
 def ts() -> datetime:
@@ -17,17 +18,17 @@ class Values:
     """Dataclass to hold values of sensor readings
     init:
         value (float): value of sensor reading
-        timestamp (datetime): timestamp of when the value of read
         unit (str): Unit for the value stored
         name (str): name of sensors
+        timestamp (datetime): when the value was read. Defaults to now
     Returns:
         None
     """
 
     value: float
-    timestamp: datetime
     unit: str
     name: str
+    timestamp: datetime = field(default_factory=ts)
 
     def __repr__(self):
         return f'|{self.timestamp.strftime("%Y-%m-%d %H:%M:%S")}| {self.name} : {self.value} {self.unit}'
@@ -68,42 +69,47 @@ class SensorData:
     def __init__(
         self,
         limit_history: int = 604800,
-        history_check: int = 10000,
         chunk: int = 86400,
         var_untits: Variable_Units = Variable_Units(),
     ):
         Logger.debug("init Sensor Data")
         self.var_units = var_untits
-        self.history_check = history_check
         self.limit_history = limit_history
         self.chunk = chunk
         self.data = {}
-        self.data_log = {}
+        self.history = {}
 
     def set_attributes(self):
         for K in self.var_units.variables:
             # setattr(self, K, 0)
             # setattr(self, K + '_hist', [])
             self.data[K] = Values(
-                Value=0.00, timestamp=ts(), unit="XX", name="No data available"
+                value=0.00, timestamp=ts(), unit="XX", name="No data available"
             )
             self.history[K] = []
 
-    def add_data(self, sensor, value, timestamp: datetime = ts()) -> None:
-        # setattr(self, sensor, value)
-        self.data[sensor] = Values(
-            value=value,
-            timestamp=timestamp,
-            unit=self.var_units.Dict[sensor],
-            name=sensor,
+    def add_data(self, sensor, value, timestamp: Optional[datetime] = None) -> None:
+        self.add(
+            Values(
+                value=value,
+                unit=self.var_units.Dict[sensor],
+                name=sensor,
+                timestamp=timestamp or ts(),
+            )
         )
-        self.history[sensor] = self.history.get(sensor, []) + [self.data[sensor]]
-        DataLogger.info(self.data[sensor].to_json())
-        self._check_history(sensor)
+
+    def add(self, reading: Values) -> None:
+        """Stores a reading as the latest value for its sensor, and in its history"""
+        self.data[reading.name] = reading
+        self.history.setdefault(reading.name, []).append(reading)
+        DataLogger.info(reading.to_json())
+        self._check_history(reading.name)
 
     def _check_history(self, sensor: str):
-        if len(self.history[sensor]) > self.history_check:
-            self.history[sensor] = self.history[sensor][(self.chunk) :]
+        """Once past limit_history, drops the oldest chunk (always keeps the newest)"""
+        history = self.history[sensor]
+        if len(history) > self.limit_history:
+            del history[: min(self.chunk, len(history) - 1)]
 
     # def add_data(self, data):
     #    self.add_data(getattr(self.var_units, ))
@@ -152,43 +158,39 @@ class SensorData:
         """
         return self.data.get(
             sensor,
-            Values(Value=0.00, timestamp=ts(), unit="XX", name="No data available"),
+            Values(value=0.00, timestamp=ts(), unit="XX", name="No data available"),
         )
 
     def get_logs(
         self,
         sensor: str,
         history_length: int = 5,
-        start_index: int = None,
-        end_index: int = None,
+        start_index: Optional[int] = None,
+        end_index: Optional[int] = None,
     ) -> list:
-        """_summary_
+        """returns past readings for a sensor
 
         Args:
             sensor (str): sensor
             history_length (int, optional): amount of data to return. Defaults to 5.
-            start_index (int, optional): index to start history at. Defaults to 0.
-            end_index (int, optional): index to end history at. Defaults to -1.
+            start_index (int, optional): index to start history at.
+            end_index (int, optional): index to end history at. -1 means the newest reading.
 
         Details:
-            returns a given amount of history.
-                If start_index and end_index are populated, then it will return data between the
-                those index (inclusive), if the index are greater then the list, it will return
-                as much data as possible. if end_index = -1, then it will return all the way to the end of the list
-                If start_index or end_index is not populated, then it will return N, N-1, N-2....N-history_length - 1 of data.
+            Readings are always returned oldest first.
+                If start_index and end_index are both populated, returns the data between
+                those indexes (inclusive), or as much of it as exists.
+                Otherwise returns the most recent history_length readings.
 
         Return
             List of Values
         """
-        if start_index and end_index:
+        history = self.history.get(sensor, [])
+        if start_index is not None and end_index is not None:
+            if end_index == -1:
+                return history[start_index:]
             if start_index > end_index:
                 start_index, end_index = end_index, start_index
-            data_len = len(self.history[sensor])
-            if data_len > end_index - start_index:
-                return self.history[sensor][start_index:]
-            elif end_index > data_len:
-                return self.history[sensor][start_index:]
-            else:
-                return self.history.get(sensor)[start_index:end_index]
+            return history[start_index : end_index + 1]
 
-        return self.history[sensor][(-1 * history_length) :]
+        return history[max(len(history) - history_length, 0) :]

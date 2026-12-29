@@ -1,14 +1,16 @@
 import math
 from enviroApi.config import Config, Compensation, Logger
-from typing import Union
+from typing import Optional, Union
 
 
 class sensor_calculation:
     """Class that takes raw data from Sensors and converts them into somethimg meaningfull"""
 
-    def __init__(self, config: Config, compensation: Compensation) -> None:
-        self.config = Config
-        self.compensation = Compensation
+    def __init__(
+        self, config: Config, compensation: Optional[Compensation] = None
+    ) -> None:
+        self.config = config
+        self.compensation = compensation
         Logger.info("Initi the sensor_calculation class")
 
     def saturation_vapor_pressure(self, temp: float) -> float:
@@ -143,7 +145,7 @@ class sensor_calculation:
 
         Args:
             temp (float): temperature from the sensor
-            cpu_temp (Union[float, list, None], optional): Temperature from the CPU. Defaults to None.
+            cpu_temp (Union[float, list, None], optional): Temperature from the CPU. A list of readings is averaged. Defaults to None.
             cpu_factor (float, optional): Tuning factor for compensation. Defaults to 2.25.
 
         Details:
@@ -157,8 +159,13 @@ class sensor_calculation:
         Returns:
             float: returns the adjust temperature, based on the above.
         """
-        if cpu_temp:
+        if isinstance(cpu_temp, list):
+            cpu_temp = sum(cpu_temp) / len(cpu_temp) if cpu_temp else None
+
+        if cpu_temp is not None:
             adjusted_temperature = temp - ((cpu_temp - temp) / cpu_factor)
+        elif self.compensation is None:
+            raise ValueError("Need either a cpu_temp or compensation factors")
         else:
             adjusted_temperature = (
                 self.compensation.comp_temp_cub_a * math.pow(temp, 3)

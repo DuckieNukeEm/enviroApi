@@ -10,29 +10,35 @@ authors = [
 ]
 description = "A package to add an API to the enviropi framework"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "dataclass", 
-    "os",
-    "json",
-    "typine",
-    "datetime",
-    "subprocess",
-    "logging",
-    "math",
-    #enviropi install required
-    "sgp30",
+    "fastapi",
+    "uvicorn",
+    # Enviro+ drivers
     "smbus2",
     "ltr559",
     "enviroplus",
-    "bme280",
-    "pms5003"
+    "pimoroni-bme280",
+    "pms5003",
 ]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+# enable_eco2_tvoc also needs Pimoroni's sgp30 driver, which is not installed by default
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"enviroApi.config" = ["*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [project.urls]
 Homepage = "https://github.com/pypa/sampleproject"
