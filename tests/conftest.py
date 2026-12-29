@@ -25,18 +25,24 @@ class FakeBME280:
 
 
 class FakePMS5003:
+    """Like the real one, sends readings all the time, which queue up until read"""
+
     def __init__(self):
-        self.fail_next = True
+        self.failures = 1
         self.resets = 0
+        self.queue = [(0, 0, 0)] * 5  # from while it started
+        self._serial = SimpleNamespace(reset_input_buffer=self.queue.clear)
 
     def reset(self):
         self.resets += 1
 
     def read(self):
-        if self.fail_next:
-            self.fail_next = False
+        if self.failures:
+            self.failures -= 1
             raise RuntimeError("timeout")
-        return SimpleNamespace(pm_ug_per_m3={1: 1, 2.5: 2, 10: 3}.__getitem__)
+        self.queue.append((1, 2, 3))
+        values = dict(zip((1, 2.5, 10), self.queue.pop(0)))
+        return SimpleNamespace(pm_ug_per_m3=values.__getitem__)
 
 
 @pytest.fixture
@@ -72,6 +78,7 @@ def drivers(monkeypatch, tmp_path):
     cpu_file.write_text("45000\n")
     monkeypatch.setattr(sensors_module, "CPU_TEMP_PATH", str(cpu_file))
     monkeypatch.setattr(sensors_module, "BME280_SETTLE_SECONDS", 0)
+    monkeypatch.setattr(sensors_module, "PMS5003_WARM_UP_SECONDS", 0)
     return SimpleNamespace(cpu_file=cpu_file, heater=heater, **fakes)
 
 

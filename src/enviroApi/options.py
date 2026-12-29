@@ -6,6 +6,7 @@ package is installed: python3 -m enviroApi.options --network 192.168.1.0/24
 
 import argparse
 import ipaddress
+import json
 import os
 from dataclasses import dataclass, field
 from typing import Callable, Optional
@@ -28,6 +29,7 @@ class Options:
 
     network: ipaddress.IPv4Network = ipaddress.IPv4Network(DEFAULT_NETWORK)
     port: int = DEFAULT_PORT
+    config: Optional[str] = None  # None uses the built-in config.json
     altitude: Optional[float] = None  # None uses the value from config.json
     lcd: bool = False
     lcd_refresh: int = DEFAULT_SECONDS
@@ -68,6 +70,17 @@ def _number(low: float, high: float, kind: type = int) -> Callable:
     return parse
 
 
+def _config_file(value: str) -> str:
+    try:
+        with open(value) as file:
+            json.load(file)
+    except OSError as error:
+        raise argparse.ArgumentTypeError(f"can't read '{value}': {error.strerror}")
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"'{value}' is not valid JSON: {error}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="enviroapi",
@@ -86,6 +99,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=_number(1, 65535),
         default=DEFAULT_PORT,
         help="port to listen on (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--config",
+        type=_config_file,
+        metavar="PATH",
+        help="file that says which sensors to use (default: the built-in config.json)",
     )
     parser.add_argument(
         "--altitude",

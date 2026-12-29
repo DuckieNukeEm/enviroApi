@@ -6,7 +6,7 @@ This page takes you from a Raspberry Pi with an Enviro+ to seeing your first rea
 
 - A Raspberry Pi running Raspberry Pi OS, connected to your network.
 - An Enviro+ pushed firmly onto the Pi's pins. **Turn the Pi off and unplug it before attaching anything.**
-- Your password for the Pi.
+- Your password for the Pi. An account that can use `sudo` (run commands as the administrator) is best, but not required.
 - Optional: a PMS5003 particle sensor, plugged into the Enviro+.
 - The enviroApi folder on the Pi. This guide assumes it's in `Code/enviroApi` in your home folder.
 
@@ -19,7 +19,7 @@ Type each command below exactly as shown, then press Enter. If you're asked for 
 ## 2. Go to the enviroApi folder
 
 ```
-cd ~/Code/enviroApi
+cd enviroApi
 ```
 
 Nothing is shown if it works. If it says `No such file or directory`, the folder is somewhere else.
@@ -32,7 +32,9 @@ Nothing is shown if it works. If it says `No such file or directory`, the folder
 
 It explains each question and suggests an answer in `[brackets]`. **Press Enter to accept a suggestion.** Accepting them all gives you a working setup.
 
-The one worth changing is your altitude (height above sea level, in metres). A web search for your town's name and "elevation" will find it.
+The first question is who to install it for. The suggestion depends on your account, so accept it unless you have a reason not to. [Installing](install.md#choose-who-to-install-it-for) explains the difference.
+
+The answer worth changing is your altitude (height above sea level, in metres). A web search for your town's name and "elevation" will find it.
 
 Installing takes a few minutes. At the end you should see something like this:
 
@@ -46,14 +48,17 @@ It's running. Sensors:
   SGP30       disabled in config    co2, voc
   Microphone  not implemented       noise
 
-Open this on a device in 192.168.1.0/24: http://enviropi1.local:8000/docs
+Open this on a device in 192.168.1.0/24: http://raspberry.pi:8000/docs or http://localhost:8000/docs for local.
+
+Note: raspberry.pi is the ip address of your raspberry pi. 
+
 ```
 
 It's normal for the last two sensors not to be `ok`. The SGP30 is a separate add-on, and the microphone isn't supported yet.
 
 ## 4. See your first reading
 
-On a phone or computer on the same network, open the address you were shown. Yours may have a different name from `enviropi1`.
+On a phone or computer on the same network, open the address you were shown. Yours may have a different name from `raspberrypi.ip`.
 
 1. Click **GET /climate**.
 2. Click **Try it out**, then **Execute**.
@@ -74,7 +79,7 @@ You'll see something like this:
 
 This says the temperature was 21.4°C at 10:15. The full answer also has the humidity, dew point and air pressure.
 
-You can also open a reading directly, such as `http://enviropi1.local:8000/light`.
+You can also open a reading directly, such as `http://raspberry.pi:8000/light`.
 
 ## What next
 

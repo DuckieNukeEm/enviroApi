@@ -10,7 +10,7 @@ On a Raspberry Pi with the Enviro+ attached, in this folder:
 
     ./setup.sh
 
-It asks a few questions, installs enviroApi, and starts it now and whenever the Pi starts. Then open the address it shows, such as `http://enviropi1.local:8000/docs`, or run:
+It asks whether to install for the whole Pi (needs `sudo`) or only you, and a few other questions. It installs enviroApi, and starts it now and whenever the Pi starts. Then open the address it shows, such as `http://enviropi1.local:8000/docs`, or run:
 
     curl http://127.0.0.1:8000/readings
 

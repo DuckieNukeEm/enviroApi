@@ -5,8 +5,10 @@ Start with `./setup.sh status`. It shows whether enviroApi is running and which 
 ## Read the log
 
 ```
-journalctl -u enviroapi -n 50
+sudo journalctl -u enviroapi -n 50
 ```
+
+For a user install, use `journalctl --user -u enviroapi -n 50` instead.
 
 This shows the last 50 lines. Look for `WARNING` and `ERROR`. Press `q` to leave.
 
@@ -14,7 +16,7 @@ This shows the last 50 lines. Look for `WARNING` and `ERROR`. Press `q` to leave
 
 | Check | How |
 |---|---|
-| Is it running? | `./setup.sh status`. To start it, run `sudo systemctl start enviroapi` |
+| Is it running? | `./setup.sh status`. To start it, run `./setup.sh restart` |
 | Does it work on the Pi? | Open `http://127.0.0.1:8000/` on the Pi. If so, the problem is the network or address |
 | Is the address right? | Include `http://` and `:8000`. Some networks don't support `.local` names, so try the Pi's address, from `hostname -I` |
 | Same network? | Guest Wi-Fi often can't reach other devices |
@@ -22,7 +24,7 @@ This shows the last 50 lines. Look for `WARNING` and `ERROR`. Press `q` to leave
 
 ## I get an error code
 
-**401:** you set an API key, and the request didn't include it. In `/docs`, click **Authorize**. To see or replace the key, run `sudoedit /etc/default/enviroapi`.
+**401:** you set an API key, and the request didn't include it. In `/docs`, click **Authorize**. To see or replace the key, open the [settings file](options.md#how-to-change-an-option).
 
 **403:** your device isn't in the allowed network. Run `./setup.sh configure`.
 
@@ -37,9 +39,11 @@ For `failed to start`, or if every reading fails:
 1. Turn off the Pi, unplug it, and push the Enviro+ firmly onto the pins.
 2. Make sure nothing else is using the sensors, such as a second copy of enviroApi or a Pimoroni example.
 3. Check that I2C is on: run `sudo raspi-config`, then choose Interface Options.
-4. Restart with `sudo systemctl restart enviroapi`, and read the log.
+4. Restart with `./setup.sh restart`, and read the log.
 
 ### The particle sensor doesn't work
+
+It always returns a 503 for the first 30 seconds after enviroApi starts, while it warms up.
 
 It isn't detected when enviroApi starts, so `/sensors` can say `ok` while `/particles` returns a 503.
 
@@ -54,17 +58,41 @@ If you don't have one, set `enable_particle_sensor` to `false` in [config.json](
 
 It's a separate add-on, and off by default:
 
-1. In the same Python environment as enviroApi, run `pip install pimoroni-sgp30`.
-2. Set `enable_eco2_tvoc` to `true` in `src/enviroApi/config/config.json`.
-3. Restart with `sudo systemctl restart enviroapi`.
+1. Install its driver. For a system install, run `sudo /opt/enviroapi/bin/pip install pimoroni-sgp30`. For a user install, run `~/.local/share/enviroapi/bin/pip install pimoroni-sgp30`.
+2. Set `enable_eco2_tvoc` to `true` in [config.json](options.md#configjson).
+3. Restart with `./setup.sh restart`.
 
 ## The screen stays dark
 
 1. Check that it's on: run `./setup.sh configure`.
 2. Check that SPI is on: run `sudo raspi-config`, then choose Interface Options.
-3. Look for `LCD unavailable` in the log. If you run `enviroapi` yourself, `Permission denied` means your user [isn't in the `spi` group](install.md#run-it-without-installing-the-service).
+3. Look for `LCD unavailable` in the log. If it also says `Permission denied`, see [below](#permission-denied).
 
 enviroApi keeps working without the screen.
+
+## Permission denied
+
+If the log says this (or `Permission error`) about a sensor or the screen, the account running enviroApi doesn't have the right groups. This doesn't happen with a system install.
+
+Run `./setup.sh status`, which lists what's missing. New groups only take effect after restarting the Pi, so try that first.
+
+If it still says a group is missing, someone who can use `sudo` can add your account to every group it needs. Replace `your-name`, then restart the Pi:
+
+```
+sudo usermod -aG i2c,gpio,dialout,spi your-name
+```
+
+## Problems running setup.sh
+
+**`No module named 'enviroApi'`:** an older `setup.sh` couldn't open the project when it was in another person's private folder. Get the current version.
+
+**`cd` or `./setup.sh` says `Permission denied`:** the folder belongs to another account. Copy the project somewhere your account can open, or go to the folder as its owner, switch with `su`, then run `./setup.sh`.
+
+**`isn't allowed to use sudo`:** use one of the accounts it lists, or choose a user install.
+
+**`doesn't have a login session`:** a user install doesn't work after `su`. Log in as that user directly, or with SSH.
+
+**Another program is using the port:** run `./setup.sh` again and choose another port, such as 8001. To see what's using it, run `sudo ss -ltnp`. It could be enviroApi, installed by another user of this Pi. Remove that one first, as two can't share the sensors.
 
 ## The temperature is wrong
 
@@ -80,7 +108,3 @@ This is common, because the Pi heats the sensor. See [Temperature](understanding
 - A 503 from `/history` means [saving is off](options.md#saved-readings), or the file couldn't be opened. The log says which.
 - An empty list means nothing was saved for that sensor and time. Check your time zone: `Z` at the end of a time means UTC.
 - Gas is saved only while its heater is on.
-
-## Setup says another program is using the port
-
-Run `./setup.sh` again and choose another port, such as 8001. To see what's using it, run `sudo ss -ltnp`.

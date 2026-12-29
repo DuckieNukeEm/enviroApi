@@ -1,36 +1,47 @@
 #!/usr/bin/env bash
 # Installs, changes, checks or removes the enviroApi service. See docs/install.md
 set -euo pipefail
+# Otherwise the service might not be able to read the files it needs
+umask 022
 
 usage() {
     cat <<'TEXT'
-Usage: ./setup.sh [install|configure|status|uninstall] [--dry-run] [--yes]
+Usage: ./setup.sh [install|configure|restart|status|uninstall] [options]
 
   install     Install enviroApi and start it, now and whenever the Pi starts (default)
   configure   Change the settings, and restart
+  restart     Restart, such as after changing a file by hand
   status      Show whether it's running, and which sensors it found
   uninstall   Remove it
 
+  --system    Install for the whole Pi. Needs sudo
+  --user      Install for only you, in ~/.local. Doesn't need sudo
   --dry-run   Show what would be done, without changing anything
   --yes       Accept the suggested answers without asking
 TEXT
 }
 
-cd "$(dirname "${BASH_SOURCE[0]}")"
-PROJECT=$PWD
 SERVICE=enviroapi
-# The tests change these, so they don't touch the real system
-SETTINGS=${ENVIROAPI_SETTINGS:-/etc/default/enviroapi}
-UNIT=${ENVIROAPI_UNIT:-/etc/systemd/system/enviroapi.service}
-STATE=${ENVIROAPI_STATE:-/var/lib/enviroapi}
 MAX_KEEP_DAYS=36500
+GROUPS_NEEDED="i2c gpio dialout spi"
+# A virtual environment that happens to be active isn't used
+PYTHON=${ENVIROAPI_PYTHON:-/usr/bin/python3}
+# The tests set these, so they don't touch the real system
+ROOT=${ENVIROAPI_ROOT:-}
+SYSTEM_APP=$ROOT/opt/enviroapi
+SYSTEM_UNIT=$ROOT/etc/systemd/system/enviroapi.service
+USER_APP=$HOME/.local/share/enviroapi
+USER_UNIT=$HOME/.config/systemd/user/enviroapi.service
 
 action=install
+kind=
 dry_run=
 yes=
 for argument in "$@"; do
     case $argument in
-        install | configure | status | uninstall) action=$argument ;;
+        install | configure | restart | status | uninstall) action=$argument ;;
+        --system) kind=system ;;
+        --user) kind=user ;;
         --dry-run) dry_run=1 ;;
         --yes) yes=1 ;;
         -h | --help) usage; exit 0 ;;
@@ -50,6 +61,129 @@ run() {
         say "+ $*"
         "$@"
     fi
+}
+
+# Like run, but as root for a system install
+run_privileged() {
+    if [[ $kind == system && $EUID -ne 0 ]]; then
+        run sudo "$@"
+    else
+        run "$@"
+    fi
+}
+
+# Reads something without changing it, as root for a system install
+privileged() {
+    if [[ $kind == system && $EUID -ne 0 ]]; then
+        sudo "$@"
+    else
+        "$@"
+    fi
+}
+
+service() {
+    if [[ $kind == user ]]; then
+        run systemctl --user "$@"
+    else
+        run_privileged systemctl "$@"
+    fi
+}
+
+service_is() {
+    if [[ $kind == user ]]; then
+        systemctl --user "is-$1" "$SERVICE" 2>/dev/null
+    else
+        systemctl "is-$1" "$SERVICE" 2>/dev/null
+    fi
+}
+
+can_sudo() {
+    [[ $EUID -eq 0 || " $(id -nG) " =~ \ (sudo|wheel)\  ]] || sudo -n true 2>/dev/null
+}
+
+set_locations() {
+    if [[ $kind == system ]]; then
+        APP=$SYSTEM_APP
+        UNIT=$SYSTEM_UNIT
+        COMMAND=$ROOT/usr/local/bin/enviroapi
+        SETTINGS=$ROOT/etc/default/enviroapi
+        CONFIG=$ROOT/etc/enviroapi/config.json
+        STATE=$ROOT/var/lib/enviroapi
+        TEMPLATE=deploy/enviroapi.service.in
+        LOG_COMMAND="sudo journalctl -u $SERVICE -n 50"
+    else
+        APP=$USER_APP
+        UNIT=$USER_UNIT
+        COMMAND=$HOME/.local/bin/enviroapi
+        SETTINGS=$HOME/.config/enviroapi/settings
+        CONFIG=$HOME/.config/enviroapi/config.json
+        STATE=$HOME/.local/state/enviroapi
+        TEMPLATE=deploy/enviroapi-user.service.in
+        LOG_COMMAND="journalctl --user -u $SERVICE -n 50"
+    fi
+}
+
+is_installed() {
+    if [[ $1 == system ]]; then
+        [[ -e $SYSTEM_UNIT || -e $SYSTEM_APP ]]
+    else
+        [[ -e $USER_UNIT || -e $USER_APP ]]
+    fi
+}
+
+# Uses the kind that's installed, unless --system or --user was given
+find_kind() {
+    if [[ -z $kind ]]; then
+        if is_installed system; then kind=system; elif is_installed user; then kind=user; fi
+    fi
+    [[ $kind ]] && is_installed "$kind"
+}
+
+choose_kind() {
+    if [[ -z $kind ]] && ! find_kind; then
+        kind=user
+        ! can_sudo || kind=system
+        step "Who to install it for"
+        say "  system   The whole Pi. Recommended if you can use sudo"
+        say "  user     Only you, in your .local folder. Doesn't need sudo"
+        while true; do
+            ask kind "Install for system or user?"
+            [[ $kind != system && $kind != user ]] || break
+            say "  Enter system or user"
+            kind=user
+        done
+    fi
+    local other=user
+    [[ $kind == system ]] || other=system
+    if is_installed "$other"; then
+        fail "a $other install already exists, and only one can use the sensors.
+Remove it first, with: ./setup.sh uninstall --$other"
+    fi
+}
+
+check_access() {
+    if [[ $kind == system ]]; then
+        can_sudo || fail "$(id -un) isn't allowed to use sudo, which a system install needs.
+Use an account that is ($(getent group sudo | cut -d: -f4)), or install for only you: ./setup.sh --user"
+        return
+    fi
+    [[ $EUID -ne 0 ]] || fail "run a user install without sudo, or it's installed for root"
+    systemctl --user show-environment >/dev/null 2>&1 ||
+        fail "$(id -un) doesn't have a login session, which a user install needs.
+This happens after su. Log in as $(id -un) directly, or with SSH, then try again"
+}
+
+# Works from a copy. The project can be in a folder that only its owner can open, and
+# then neither root's files nor another user's Python can use its full path
+prepare_source() {
+    local folder
+    folder=$(dirname "${BASH_SOURCE[0]}")
+    [[ $folder == . ]] || cd "$folder" || fail "$(id -un) can't open $folder"
+    mkdir "$work/source"
+    cp -r src deploy pyproject.toml README.md LICENSE "$work/source/" ||
+        fail "$(id -un) can't read all of the files in $PWD"
+    cd "$work/source"
+    rm -rf src/*.egg-info
 }
 
 work=$(mktemp -d)
@@ -74,8 +208,8 @@ confirm() {
 # Checks options with the same rules as the enviroapi command
 check() {
     local message
-    if message=$(PYTHONPATH="$PROJECT/src" PYTHONDONTWRITEBYTECODE=1 \
-        python3 -m enviroApi.options "$@" 2>&1); then
+    if message=$(PYTHONPATH="$PWD/src" PYTHONDONTWRITEBYTECODE=1 \
+        "$PYTHON" -m enviroApi.options "$@" 2>&1); then
         return 0
     fi
     say "  ${message##*error: }"
@@ -94,23 +228,13 @@ ask_option() {
     done
 }
 
-find_virtualenv() {
-    if [[ -n ${VIRTUAL_ENV:-} ]]; then
-        VENV=$VIRTUAL_ENV
-    elif [[ -x $HOME/.virtualenvs/pimoroni/bin/python ]]; then
-        VENV=$HOME/.virtualenvs/pimoroni
-    else
-        VENV=$HOME/.virtualenvs/enviroapi
-    fi
-}
-
 suggest_network() {
     local device address
     device=$(ip -4 route show default 2>/dev/null | awk '{print $5; exit}') || true
     [[ -n $device ]] || return 0
     address=$(ip -4 -o addr show dev "$device" 2>/dev/null | awk '{print $4; exit}') || true
     [[ -n $address ]] || return 0
-    python3 -c 'import ipaddress, sys; print(ipaddress.IPv4Network(sys.argv[1], False))' \
+    "$PYTHON" -c 'import ipaddress, sys; print(ipaddress.IPv4Network(sys.argv[1], False))' \
         "$address" 2>/dev/null || true
 }
 
@@ -129,16 +253,15 @@ load_settings() {
     history=y db=$STATE/history.db log_interval=60 keep_days=365
     lcd=n lcd_refresh=60
     settings_exist=
-    if [[ ! -e $SETTINGS ]]; then
+    if ! privileged test -e "$SETTINGS"; then
         local suggested
         suggested=$(suggest_network)
         network=${suggested:-$network}
         return
     fi
     settings_exist=1
-    say "Reading your current settings from $SETTINGS (needs sudo, as only root can read it)"
     local contents name value
-    contents=$(sudo cat "$SETTINGS") || fail "could not read $SETTINGS"
+    contents=$(privileged cat "$SETTINGS") || fail "could not read $SETTINGS"
     while IFS='=' read -r name value; do
         value=${value#\"}
         value=${value%\"}
@@ -203,6 +326,9 @@ ask_settings() {
     say ""
     if confirm "Show readings on the Enviro+'s small LCD screen?" "$lcd"; then
         lcd=y
+        if [[ $kind == user && " $(service_groups) " != *" spi "* ]]; then
+            say "  It will stay dark until $(id -un) can use the spi group. See below"
+        fi
         ask_option lcd_refresh "Seconds between screen updates (1 to 3600)" --lcd --lcd-refresh
     else
         lcd=n
@@ -214,7 +340,7 @@ ask_settings() {
         confirm "Keep your current API key?" y || api_key=
     fi
     if [[ -z $api_key ]] && confirm "Create a new API key?" n; then
-        api_key=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')
+        api_key=$("$PYTHON" -c 'import secrets; print(secrets.token_urlsafe(24))')
         new_key=1
     fi
 }
@@ -238,13 +364,13 @@ write_settings() {
 
     step "Saving the settings in $SETTINGS"
     grep -E '^ENVIROAPI_' "$work/settings" | sed -E 's/(API_KEY=).+/\1(hidden)/'
-    [[ ! $settings_exist ]] || run sudo cp -p "$SETTINGS" "$SETTINGS.bak"
-    run sudo install -m 600 "$work/settings" "$SETTINGS"
+    [[ ! $settings_exist ]] || run_privileged cp -p "$SETTINGS" "$SETTINGS.bak"
+    run_privileged install -D -m 600 "$work/settings" "$SETTINGS"
 }
 
 check_port() {
     # When it's already running, it's this service that uses the port
-    if ! systemctl is-active --quiet "$SERVICE" &&
+    if [[ $(service_is active) != active ]] &&
         [[ -n $(ss -ltnH "sport = :$port" 2>/dev/null) ]]; then
         fail "another program is using port $port. Run this again and choose another"
     fi
@@ -269,37 +395,94 @@ check_hardware() {
 enable_interface() {
     if ! command -v raspi-config >/dev/null; then
         say "Turn it on in your system's settings."
+    elif ! can_sudo; then
+        say "Ask someone who can use sudo to turn on $1, with: sudo raspi-config"
     elif confirm "Turn on $1?" y; then
         run sudo raspi-config nonint "$2" 0
         say "If the sensors aren't found, restart the Pi."
     fi
 }
 
+# The groups that a user's services get. They can be out of date, if the account was
+# added to a group after its first login since the Pi started
+service_groups() {
+    systemd-run --user --pipe --quiet --wait id -nG 2>/dev/null </dev/null || id -nG
+}
+
+check_groups() {
+    [[ $kind == user ]] || return 0
+    local group current member missing= stale=
+    current=" $(service_groups) "
+    member=" $(id -nG "$(id -un)") "
+    for group in $GROUPS_NEEDED; do
+        if [[ $member != *" $group "* ]]; then
+            missing+=",$group"
+        elif [[ $current != *" $group "* ]]; then
+            stale+=" $group"
+        fi
+    done
+    [[ $missing || $stale ]] || return 0
+    say ""
+    say "Some hardware won't work yet, because enviroApi doesn't have access to it:"
+    [[ $missing$stale != *i2c* ]] || say "  i2c       most of the sensors"
+    [[ $missing$stale != *gpio* ]] || say "  gpio      gas, particles and the LCD"
+    [[ $missing$stale != *dialout* ]] || say "  dialout   particles"
+    [[ $missing$stale != *spi* ]] || say "  spi       the LCD"
+    if [[ $missing ]]; then
+        say "To fix this, someone who can use sudo should run the following, then restart the Pi:"
+        say "  sudo usermod -aG ${missing#,} $(id -un)"
+    else
+        say "$(id -un) is already in the right groups. To make them take effect, restart the Pi."
+    fi
+}
+
 install_package() {
-    step "Installing enviroApi in $VENV"
-    [[ -x $VENV/bin/python ]] || run python3 -m venv "$VENV"
-    run "$VENV/bin/python" -m pip install --quiet -e "$PROJECT"
+    step "Installing enviroApi in $APP"
+    if [[ -e $APP && ! -e $APP/pyvenv.cfg ]]; then
+        fail "$APP already exists, and isn't an enviroApi install"
+    fi
+    if [[ -e $COMMAND && ! -L $COMMAND ]]; then
+        fail "$COMMAND already exists, and isn't an enviroApi install"
+    fi
+    say "This can take a few minutes."
+    [[ -x $APP/bin/python ]] || run_privileged "$PYTHON" -m venv "$APP"
+    run_privileged "$APP/bin/python" -m pip install --quiet --disable-pip-version-check "$PWD"
+    run_privileged mkdir -p "$(dirname "$COMMAND")"
+    run_privileged ln -sfn "$APP/bin/enviroapi" "$COMMAND"
+    # Kept when updating, as it can have your changes
+    if [[ ! -e $CONFIG ]]; then
+        run_privileged install -D -m 644 src/enviroApi/config/config.json "$CONFIG"
+    fi
 }
 
 install_service() {
     step "Setting up the service"
-    local groups= group
-    for group in i2c spi gpio dialout; do
-        ! getent group "$group" >/dev/null || groups+="$group "
-    done
-    local text
-    text=$(<deploy/enviroapi.service.in)
-    text=${text//@USER@/$(id -un)}
+    local group groups= text
+    if [[ $kind == system ]]; then
+        for group in $GROUPS_NEEDED; do
+            ! getent group "$group" >/dev/null || groups+="$group "
+        done
+        getent passwd "$SERVICE" >/dev/null ||
+            run_privileged useradd --system --user-group --no-create-home \
+                --home-dir /nonexistent --shell /usr/sbin/nologin "$SERVICE"
+    fi
+    text=$(<"$TEMPLATE")
     text=${text//@GROUPS@/${groups% }}
     text=${text//@SETTINGS@/$SETTINGS}
-    text=${text//@BIN@/$VENV/bin}
+    text=${text//@CONFIG@/$CONFIG}
+    text=${text//@APP@/$APP}
     printf '%s\n' "$text" >"$work/service"
     if [[ $dry_run ]]; then
         cat "$work/service"
     fi
-    run sudo install -m 644 "$work/service" "$UNIT"
-    run sudo systemctl daemon-reload
-    run sudo systemctl enable "$SERVICE"
+    run_privileged install -D -m 644 "$work/service" "$UNIT"
+    service daemon-reload
+    service enable "$SERVICE"
+    # A user's services normally only run while they're logged in
+    if [[ $kind == user && $(loginctl show-user "$(id -un)" -p Linger --value) != yes ]]; then
+        run loginctl enable-linger
+        run touch "$APP/enabled-linger"
+    fi
 }
 
 # Calls the API from this Pi. The key goes through stdin, so other users can't see it
@@ -311,10 +494,10 @@ call_api() {
 show_sensors() {
     local sensors
     if ! sensors=$(call_api /sensors); then
-        say "It isn't answering. To see why, run: journalctl -u $SERVICE -n 50"
+        say "It isn't answering. To see why, run: $LOG_COMMAND"
         return 1
     fi
-    python3 -c '
+    "$PYTHON" -c '
 import json, sys
 for sensor in json.load(sys.stdin)["sensors"]:
     print("  {device:<12}{status:<22}{0}".format(", ".join(sensor["variables"]), **sensor))
@@ -333,7 +516,7 @@ show_address() {
 
 start_service() {
     step "Starting enviroApi"
-    run sudo systemctl restart "$SERVICE"
+    service restart "$SERVICE"
     if [[ $dry_run ]]; then
         return
     fi
@@ -352,11 +535,17 @@ start_service() {
         fi
         sleep 1
     done
-    fail "it didn't start. To see why, run: journalctl -u $SERVICE -n 50"
+    fail "it didn't start. To see why, run: $LOG_COMMAND"
 }
 
 do_install() {
-    python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || fail "this needs Python 3.9 or newer"
+    "$PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 9))' || fail "this needs Python 3.9 or newer"
+    "$PYTHON" -c 'import ensurepip, venv' 2>/dev/null ||
+        fail "a part of Python is missing. To add it, run: sudo apt install python3-venv"
+    choose_kind
+    set_locations
+    check_access
+    prepare_source
     check_hardware
     load_settings
     ask_settings
@@ -365,61 +554,89 @@ do_install() {
     write_settings
     install_service
     start_service
+    check_groups
+}
+
+need_install() {
+    find_kind || fail "enviroApi isn't installed. Run ./setup.sh first"
+    set_locations
+    check_access
 }
 
 do_configure() {
-    [[ -e $UNIT ]] || fail "enviroApi isn't installed. Run ./setup.sh first"
+    need_install
+    prepare_source
     load_settings
     ask_settings
     check_port
     write_settings
     start_service
+    check_groups
+}
+
+do_restart() {
+    need_install
+    load_settings
+    start_service
 }
 
 do_status() {
-    if [[ ! -e $UNIT ]]; then
+    if ! find_kind; then
         say "enviroApi isn't installed. To install it, run ./setup.sh"
         return
     fi
+    set_locations
+    check_access
     load_settings
-    say "Service: $(systemctl is-active "$SERVICE" || true)"
-    say "Starts with the Pi: $(systemctl is-enabled "$SERVICE" 2>/dev/null || true)"
+    say "Installed for: $kind"
+    say "Service: $(service_is active || true)"
+    say "Starts with the Pi: $(service_is enabled || true)"
     show_sensors || return 1
     show_address
+    check_groups
 }
 
 do_uninstall() {
-    say "This removes the enviroApi service, its settings and its Python package."
+    need_install
+    say "This removes the $kind install of enviroApi: its program, service and settings."
     if [[ ! $yes ]] && ! confirm "Continue?" n; then
         say "Nothing was changed."
         return
     fi
-    step "Removing the service"
+    if [[ -e $APP && ! -e $APP/pyvenv.cfg ]]; then
+        fail "$APP isn't an enviroApi install, so it wasn't deleted"
+    fi
+    step "Removing enviroApi"
     if [[ -e $UNIT ]]; then
-        run sudo systemctl disable --now "$SERVICE"
-        run sudo rm -f -- "$UNIT"
-        run sudo systemctl daemon-reload
-    else
-        say "It isn't installed"
+        service disable --now "$SERVICE"
+        run_privileged rm -f -- "$UNIT"
+        service daemon-reload
     fi
-    run sudo rm -f -- "$SETTINGS" "$SETTINGS.bak"
-    if [[ -x $VENV/bin/python ]]; then
-        run "$VENV/bin/python" -m pip uninstall --quiet --yes enviroApi
+    [[ ! -e $APP/enabled-linger ]] || run loginctl disable-linger
+    [[ ! -L $COMMAND ]] || run_privileged rm -f -- "$COMMAND"
+    run_privileged rm -rf -- "$APP"
+    run_privileged rm -f -- "$SETTINGS" "$SETTINGS.bak" "$CONFIG"
+    # Only deletes the folder if it's empty
+    [[ ! -d $(dirname "$CONFIG") ]] ||
+        run_privileged rmdir --ignore-fail-on-non-empty -- "$(dirname "$CONFIG")"
+    local account=
+    if [[ $kind == system ]] && getent passwd "$SERVICE" >/dev/null; then
+        account=1
     fi
-    if sudo test -e "$STATE"; then
+    if [[ -e $STATE ]]; then
         step "Saved history"
         if confirm "Also delete your saved readings in $STATE? This can't be undone" n; then
-            run sudo rm -rf -- "$STATE"
+            run_privileged rm -rf -- "$STATE"
         else
             say "Kept your saved readings in $STATE"
+            # Installing again gives them back to the service
+            [[ ! $account ]] || run_privileged chown -R root:root "$STATE"
         fi
     fi
+    [[ ! $account ]] || run_privileged userdel "$SERVICE"
     say ""
-    say "Not removed: this folder, the Python environment in $VENV (other projects may"
-    say "use it), and the Pi's I2C and SPI settings."
+    say "Removed. This folder, and the Pi's I2C and SPI settings, weren't changed."
 }
 
-[[ $EUID -ne 0 ]] || fail "run this as your normal user, without sudo. It asks for sudo when it needs it"
 [[ ! $dry_run ]] || say "Dry run: nothing will be changed."
-find_virtualenv
 "do_$action"

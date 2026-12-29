@@ -1,0 +1,13 @@
+# setup.sh replaces the names between @ signs, and installs this as
+# ~/.config/systemd/user/enviroapi.service, for one user
+[Unit]
+Description=enviroApi, readings from the Enviro+ over HTTP
+
+[Service]
+EnvironmentFile=@SETTINGS@
+ExecStart=@APP@/bin/enviroapi --config @CONFIG@ --network ${ENVIROAPI_NETWORK} --port ${ENVIROAPI_PORT} --altitude ${ENVIROAPI_ALTITUDE} $ENVIROAPI_HISTORY_OPTIONS $ENVIROAPI_LCD_OPTIONS
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

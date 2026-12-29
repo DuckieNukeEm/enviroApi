@@ -4,7 +4,7 @@
 
 **If you used `setup.sh`:** run `./setup.sh configure`. It asks about each option, checks your answers and restarts enviroApi.
 
-**By hand:** run `sudoedit /etc/default/enviroapi`, save, then run `sudo systemctl restart enviroapi`.
+**By hand:** edit the settings file, then run `./setup.sh restart`. It's `/etc/default/enviroapi` for a system install (open it with `sudoedit`), or `~/.config/enviroapi/settings` for a user install.
 
 **When running it yourself:** add the options to the command. `enviroapi --help` lists them.
 
@@ -18,6 +18,7 @@ enviroapi --network 192.168.1.0/24 --port 9000 --lcd --lcd-refresh 30
 |---|---|---|---|
 | `--network` | Who can connect | `127.0.0.1` | An IPv4 address or range |
 | `--port` | The number after the `:` in the web address | `8000` | 1 to 65535. Below 1024 only works for root |
+| `--config` | The file that says [which sensors to use](#configjson) | The built-in one | A JSON file |
 | `--altitude` | Height above sea level in metres, for sea level pressure | `altitude` in `config.json` | -500 to 9000 |
 | `--lcd` | Turns on the Enviro+'s screen | Off | |
 | `--lcd-refresh` | Seconds between screen updates. Needs `--lcd` | `60` | 1 to 3600 (1 hour) |
@@ -28,7 +29,7 @@ enviroapi --network 192.168.1.0/24 --port 9000 --lcd --lcd-refresh 30
 
 These are the defaults for the command. `setup.sh` suggests your own network, and turns on saving readings.
 
-In `/etc/default/enviroapi` they're set like this:
+In the settings file they're set like this:
 
 | Line | Options |
 |---|---|
@@ -74,7 +75,15 @@ At the defaults, a year takes up a few hundred megabytes. Readings older than `-
 
 ## config.json
 
-`src/enviroApi/config/config.json` says which sensors to use. Restart enviroApi after changing it.
+This file says which sensors to use:
+
+| Install | File |
+|---|---|
+| System | `/etc/enviroapi/config.json` |
+| User | `~/.config/enviroapi/config.json` |
+| Not installed as a service | `src/enviroApi/config/config.json`, or the one given with `--config` |
+
+Run `./setup.sh restart` after changing it.
 
 | Setting | Effect |
 |---|---|

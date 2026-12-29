@@ -2,42 +2,76 @@
 
 New to this? [Getting started](getting-started.md) goes through it more slowly.
 
+## Choose who to install it for
+
+| | System (`--system`) | User (`--user`) |
+|---|---|---|
+| Best for | Most people | Accounts that can't use `sudo` |
+| Needs `sudo` | Yes | No |
+| Runs as | `enviroapi`, an account just for this | You |
+| Access to the sensors and screen | Set up for you | Your account must be in the [right groups](troubleshooting.md#permission-denied) |
+| Starts with the Pi | Yes | Yes, even before you log in |
+
+Only one can be installed at a time, because they can't share the sensors.
+
 ## Install
 
 ```
-cd ~/Code/enviroApi
+cd enviroApi
 ./setup.sh
 ```
 
-Run it as your normal user, not with `sudo`. It asks for your password when a step needs it.
+It asks which kind you want. To answer in advance, use `./setup.sh --system` or `./setup.sh --user`. Don't put `sudo` in front: the script asks for your password when a step needs it.
 
 The script:
 
 1. Checks the connections the Enviro+ uses (I2C, SPI and serial), and offers to turn on I2C and SPI.
 2. Asks for your [settings](options.md).
-3. Installs enviroApi in a Python virtual environment: the active one, otherwise `~/.virtualenvs/pimoroni`, otherwise a new `~/.virtualenvs/enviroapi`.
-4. Saves your settings in `/etc/default/enviroapi`. Only root can read this file, because it can hold your API key.
-5. Creates a service that starts enviroApi with the Pi, and restarts it if it crashes.
-6. Starts it, and shows which sensors were found.
+3. Installs enviroApi and the Python packages it needs in a folder of its own. A virtual environment that you have active isn't used or changed.
+4. Creates a service that starts enviroApi with the Pi, and restarts it if it crashes.
+5. Starts it, and shows which sensors were found.
 
 To see what it would do without changing anything, add `--dry-run`. To accept every suggested answer, add `--yes`.
 
+Afterwards, enviroApi doesn't use the folder you installed it from.
+
+## Where things are
+
+| | System | User |
+|---|---|---|
+| Program | `/opt/enviroapi` | `~/.local/share/enviroapi` |
+| `enviroapi` command | `/usr/local/bin` | `~/.local/bin` |
+| Settings | `/etc/default/enviroapi` | `~/.config/enviroapi/settings` |
+| Which sensors to use | `/etc/enviroapi/config.json` | `~/.config/enviroapi/config.json` |
+| Saved readings | `/var/lib/enviroapi` | `~/.local/state/enviroapi` |
+| Service | `/etc/systemd/system/enviroapi.service` | `~/.config/systemd/user/enviroapi.service` |
+
+Only root can read the system settings, because they can hold your API key.
+
 ## Check, change, stop and start
+
+These work for both kinds:
 
 | To | Run |
 |---|---|
 | Check whether it's running | `./setup.sh status` |
 | Change settings | `./setup.sh configure` |
-| Stop it until the Pi restarts | `sudo systemctl stop enviroapi` |
-| Start it again | `sudo systemctl start enviroapi` |
-| Stop it from starting with the Pi | `sudo systemctl disable enviroapi` |
-| Read its log | `journalctl -u enviroapi -n 50` |
+| Restart it | `./setup.sh restart` |
+
+These depend on the kind:
+
+| To | System | User |
+|---|---|---|
+| Stop it until the Pi restarts | `sudo systemctl stop enviroapi` | `systemctl --user stop enviroapi` |
+| Start it again | `sudo systemctl start enviroapi` | `systemctl --user start enviroapi` |
+| Stop it from starting with the Pi | `sudo systemctl disable enviroapi` | `systemctl --user disable enviroapi` |
+| Read its log | `sudo journalctl -u enviroapi -n 50` | `journalctl --user -u enviroapi -n 50` |
 
 The gas sensor's heater is always off after a start or restart. [Turn it on again](using-the-api.md#post-gas) if you use it.
 
 ## Update
 
-Get the new version of the folder (with `git pull`, if you used Git), then run `./setup.sh` again. Your current settings are the suggested answers, so you can press Enter throughout.
+Get the new version of the folder (with `git pull`, if you used Git), then run `./setup.sh` again. Your current settings are the suggested answers, so you can press Enter throughout. Your `config.json` is kept.
 
 ## Uninstall
 
@@ -45,18 +79,17 @@ Get the new version of the folder (with `git pull`, if you used Git), then run `
 ./setup.sh uninstall
 ```
 
-This removes the service, the settings file and the Python package. It asks separately about your saved readings, and keeps them unless you answer `y`.
+This removes everything under [Where things are](#where-things-are), and the `enviroapi` account. It asks separately about your saved readings, and keeps them unless you answer `y`.
 
 It leaves these alone:
 
 - The `enviroApi` folder. Delete it yourself if you don't need it.
-- The Python environment, because other projects may use it.
 - The Pi's I2C and SPI settings. Turn them off with `sudo raspi-config`, under Interface Options, if nothing else needs them.
-- Any groups you added yourself. For example, `sudo gpasswd -d "$USER" spi` undoes adding yourself to `spi`.
+- Any groups your account was added to. For example, `sudo gpasswd -d "$USER" spi` undoes adding yourself to `spi`.
 
 ## Back up your saved readings
 
-Stop the service first, so the copy is complete:
+Stop the service first, so the copy is complete. For a system install:
 
 ```
 sudo systemctl stop enviroapi
@@ -64,15 +97,28 @@ sudo cp /var/lib/enviroapi/history.db ~/enviroapi-history-backup.db
 sudo systemctl start enviroapi
 ```
 
-## Install by hand
-
-This does the same as `setup.sh`. Run it in the `enviroApi` folder, with your virtual environment active:
+For a user install:
 
 ```
-pip install -e .
+systemctl --user stop enviroapi
+cp ~/.local/state/enviroapi/history.db ~/enviroapi-history-backup.db
+systemctl --user start enviroapi
+```
+
+## Install by hand
+
+This does the same as `./setup.sh --system`. Run it in the `enviroApi` folder:
+
+```
+sudo python3 -m venv /opt/enviroapi
+sudo /opt/enviroapi/bin/pip install .
+sudo ln -s /opt/enviroapi/bin/enviroapi /usr/local/bin/enviroapi
+sudo install -D -m 644 src/enviroApi/config/config.json /etc/enviroapi/config.json
 sudo install -m 600 deploy/enviroapi.env /etc/default/enviroapi
-sed -e "s|@USER@|$USER|" -e "s|@GROUPS@|i2c spi gpio dialout|" \
-    -e "s|@SETTINGS@|/etc/default/enviroapi|" -e "s|@BIN@|$VIRTUAL_ENV/bin|" \
+sudo useradd --system --user-group --no-create-home \
+    --home-dir /nonexistent --shell /usr/sbin/nologin enviroapi
+sed -e "s|@GROUPS@|i2c gpio dialout spi|" -e "s|@APP@|/opt/enviroapi|" \
+    -e "s|@SETTINGS@|/etc/default/enviroapi|" -e "s|@CONFIG@|/etc/enviroapi/config.json|" \
     deploy/enviroapi.service.in | sudo tee /etc/systemd/system/enviroapi.service
 sudoedit /etc/default/enviroapi
 sudo systemctl daemon-reload
@@ -81,14 +127,14 @@ sudo systemctl enable --now enviroapi
 
 ## Run it without installing the service
 
-This is useful for trying things out. It stops when you press Ctrl+C:
+This is useful for trying things out. In a virtual environment, in the `enviroApi` folder, run this. It stops when you press Ctrl+C:
 
 ```
 pip install -e .
 enviroapi
 ```
 
-Your user needs access to the hardware. The service gets this by itself, but here you need to be in these groups:
+Your user needs access to the hardware, through these groups:
 
 | For | Groups |
 |---|---|
@@ -97,6 +143,6 @@ Your user needs access to the hardware. The service gets this by itself, but her
 | Particles | `gpio`, `dialout` |
 | LCD screen | `spi`, `gpio` |
 
-To add yourself to one, run `sudo usermod -aG spi "$USER"`, then log out and back in.
+To add yourself to one, see [Permission denied](troubleshooting.md#permission-denied).
 
 Only run one copy at a time, as they can't share the sensors. Stop the service first.

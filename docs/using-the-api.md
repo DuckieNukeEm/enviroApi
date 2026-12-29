@@ -157,7 +157,7 @@ Temperature of the Pi's processor in °C.
 
 ### `GET /particles`
 
-Returns `pm1`, `pm2.5` and `pm10` in a `readings` list.
+Returns `pm1`, `pm2.5` and `pm10` in a `readings` list. For the first 30 seconds after enviroApi starts, it returns a 503 while the sensor warms up.
 
 ### `POST /gas`
 

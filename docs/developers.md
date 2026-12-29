@@ -10,6 +10,8 @@ pytest
 sphinx-build -W docs docs/_build
 ```
 
+This is separate from an installed service, which has its own copy of the code. Run `./setup.sh` again to update the service with your changes. Stop the service before running `enviroapi` yourself.
+
 The tests use stand-in drivers and system commands, so they don't touch the hardware or the installed service. On a Pi with little memory, run a few test files at a time.
 
 The drivers only install on a Pi. To build the documentation elsewhere, install just what it needs: `pip install fastapi uvicorn sphinx myst-parser furo`.

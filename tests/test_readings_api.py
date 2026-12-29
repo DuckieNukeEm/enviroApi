@@ -33,7 +33,7 @@ class FakeSGP30:
 def client(drivers, monkeypatch):
     monkeypatch.setitem(sys.modules, "sgp30", SimpleNamespace(SGP30=FakeSGP30))
     config = replace(retrieve_config(), enable_eco2_tvoc=True)
-    monkeypatch.setattr(api, "retrieve_config", lambda: config)
+    monkeypatch.setattr(api, "retrieve_config", lambda path: config)
     with TestClient(app) as test_client:
         yield test_client
 

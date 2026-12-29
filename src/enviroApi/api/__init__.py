@@ -38,7 +38,7 @@ async def lifespan(app: FastAPI):
     """Connects to the hardware when the server starts, rather than on import"""
     state = app.state
     options = getattr(state, "options", None) or Options()
-    config = retrieve_config()
+    config = retrieve_config(options.config)
     if options.altitude is not None:
         config = replace(config, altitude=options.altitude)
     state.api_key = options.api_key

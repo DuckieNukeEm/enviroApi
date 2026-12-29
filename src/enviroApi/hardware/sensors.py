@@ -11,6 +11,8 @@ from enviroApi.hardware.gas_heater import GasHeater
 CPU_TEMP_PATH = "/sys/class/thermal/thermal_zone0/temp"
 # Time for the BME280 to finish its first measurement after being set up
 BME280_SETTLE_SECONDS = 0.5
+# The PMS5003 reports zeros, and then unstable values, until its fan is up to speed
+PMS5003_WARM_UP_SECONDS = 30
 
 STATUS_OK = "ok"
 STATUS_DISABLED = "disabled in config"
@@ -194,6 +196,7 @@ class Sensors:
         from pms5003 import PMS5003
 
         self.pms5003 = PMS5003()
+        self._reset_particle_warm_up()
 
     def _enable_eco2_tvoc_sensor(self):
         from sgp30 import SGP30
@@ -343,14 +346,30 @@ class Sensors:
         self.scan_gas_sensor()
         return self.read_gas_sensor()
 
+    def _read_particles(self):
+        # The sensor sends readings all the time, and they queue up until they're read.
+        # Without this, we'd get the oldest one, which can be from hours ago
+        self.pms5003._serial.reset_input_buffer()
+        return self.pms5003.read()
+
+    def _reset_particle_warm_up(self) -> None:
+        self._particles_ready_at = time.monotonic() + PMS5003_WARM_UP_SECONDS
+
     def scan_particle_sensor(self) -> None:
+        if time.monotonic() < self._particles_ready_at:
+            raise RuntimeError("The PMS5003 is still warming up")
         try:
-            pm_values = self.pms5003.read()
+            pm_values = self._read_particles()
         except RuntimeError as error:
             # The driver's timeout and checksum errors are all RuntimeErrors
-            self.logger.warning("Resetting PMS5003 after failed read: %s", error)
-            self.pms5003.reset()
-            pm_values = self.pms5003.read()
+            self.logger.warning("Retrying the PMS5003 after failed read: %s", error)
+            try:
+                pm_values = self._read_particles()
+            except RuntimeError:
+                # It reports zeros after a reset, so this can't return a reading
+                self.pms5003.reset()
+                self._reset_particle_warm_up()
+                raise
 
         self._store(self.var_unit.pm01, pm_values.pm_ug_per_m3(1))
         self._store(self.var_unit.pm025, pm_values.pm_ug_per_m3(2.5))

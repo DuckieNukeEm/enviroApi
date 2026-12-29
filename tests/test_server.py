@@ -1,3 +1,6 @@
+import importlib.resources as ilr
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -70,6 +73,24 @@ def test_invalid_options(arguments):
     with pytest.raises(SystemExit) as error:
         parse_options(arguments.split())
     assert error.value.code == 2
+
+
+def test_config_option(make_client, tmp_path, capsys):
+    config = json.loads(
+        ilr.files("enviroApi.config").joinpath("config.json").read_text()
+    )
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({**config, "enable_proxy_sensor": False}))
+    assert parse_options(["--config", str(path)]).config == str(path)
+    with make_client(config=str(path)) as client:
+        assert client.get("/light").status_code == 503
+        assert client.get("/cpu").status_code == 200
+
+    path.write_text("{oops")
+    for bad, message in ((path, "not valid JSON"), (tmp_path / "no", "No such file")):
+        with pytest.raises(SystemExit):
+            parse_options(["--config", str(bad)])
+        assert message in capsys.readouterr().err
 
 
 def test_defaults():

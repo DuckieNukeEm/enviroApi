@@ -31,7 +31,7 @@ These are inexpensive sensors that haven't been calibrated. They're good at show
 **Check yours:** put a thermometer you trust beside the Pi for an hour, then compare it with `/temperature`. If the corrected value is wrong:
 
 - Moving the Enviro+ away from the Pi with a ribbon or extension cable helps most. Then use `raw`, as there's little heat to correct for.
-- Or change `cpu_factor`, which is 2.25, in `adjust_temperature` in `src/enviroApi/math/__init__.py`, and restart. A bigger number corrects less. The right number is (cpu − raw) ÷ (raw − real temperature).
+- Or change `cpu_factor`, which is 2.25, in `adjust_temperature` in `src/enviroApi/math/__init__.py`, and run `./setup.sh` again. A bigger number corrects less. The right number is (cpu − raw) ÷ (raw − real temperature).
 
 This also changes the corrected humidity.
 
@@ -103,7 +103,7 @@ Each includes the smaller ones. **PM2.5 matters most**, as it can reach deep int
 
 One high reading doesn't mean a guideline is broken. Average a day of [saved readings](using-the-api.md#get-history) to compare. If levels stay high, find the source and ventilate. If the source is outdoors, such as wildfire smoke, keep windows closed and follow local advice.
 
-**What makes it wrong:** [humid air can make it read high](https://amt.copernicus.org/articles/14/4617/2021/), because water collects on the particles. How far off it is also depends on the kind of particle. The first readings after starting can be unreliable, and dust builds up inside over time.
+**What makes it wrong:** [humid air can make it read high](https://amt.copernicus.org/articles/14/4617/2021/), because water collects on the particles. How far off it is also depends on the kind of particle. Dust builds up inside over time.
 
 ## Gas
 
