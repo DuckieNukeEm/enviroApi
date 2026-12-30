@@ -8,10 +8,9 @@ After=network.target
 # An account that only has access to the sensors, microphone and LCD
 User=enviroapi
 SupplementaryGroups=@GROUPS@
-EnvironmentFile=@SETTINGS@
 # systemd creates /var/lib/enviroapi, for the saved history
 StateDirectory=enviroapi
-ExecStart=@APP@/bin/enviroapi --config @CONFIG@ --network ${ENVIROAPI_NETWORK} --port ${ENVIROAPI_PORT} --altitude ${ENVIROAPI_ALTITUDE} $ENVIROAPI_HISTORY_OPTIONS $ENVIROAPI_LCD_OPTIONS $ENVIROAPI_NOISE_OPTIONS
+ExecStart=@APP@/bin/enviroapi --config @CONFIG@
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes

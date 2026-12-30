@@ -3,6 +3,7 @@ import pytest
 from enviroApi.api import app
 from enviroApi.config import retrieve_config
 from enviroApi.math import sensor_calculation
+from enviroApi.options import Options, hash_key, parse_options
 
 
 def fail(*args, **kwargs):
@@ -110,19 +111,19 @@ def test_known_climate_values():
 
 
 def test_api_key(make_client):
-    with make_client(api_key="s3cret-é") as client:
+    with make_client(api_key_hash=hash_key("s3cret-é")) as client:
         assert client.get("/").status_code == 200
         assert client.get("/openapi.json").status_code == 200
         for headers in ({}, {"X-API-Key": "wrong"}):
             assert client.get("/readings", headers=headers).status_code == 401
             assert client.post("/gas", headers=headers).status_code == 401
-    with make_client(api_key="s3cret") as client:
+    with make_client(api_key_hash=hash_key("s3cret")) as client:
         headers = {"X-API-Key": "s3cret"}
         assert client.get("/readings", headers=headers).status_code == 200
 
 
 def test_every_route_but_root_needs_the_key(make_client):
-    with make_client(api_key="s3cret") as client:
+    with make_client(api_key_hash=hash_key("s3cret")) as client:
         for path, methods in client.get("/openapi.json").json()["paths"].items():
             for method in methods:
                 expected = 200 if path == "/" else 401
@@ -130,10 +131,8 @@ def test_every_route_but_root_needs_the_key(make_client):
 
 
 def test_api_key_comes_from_the_environment(monkeypatch):
-    from enviroApi.options import Options, parse_options
-
     monkeypatch.setenv("ENVIROAPI_API_KEY", "s3cret")
-    assert parse_options([]).api_key == "s3cret"
+    assert parse_options([]).api_key_hash == hash_key("s3cret")
     assert "s3cret" not in repr(Options())
     monkeypatch.setenv("ENVIROAPI_API_KEY", "")
-    assert parse_options([]).api_key is None
+    assert parse_options([]).api_key_hash is None

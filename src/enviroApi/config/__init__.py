@@ -230,7 +230,9 @@ def retrieve_config(config_path: Optional[str] = None) -> Config:
         config_json = json.loads(
             ilr.files("enviroApi.config").joinpath("config.json").read_text()
         )
-    Logger.info("Retrieved Config %s", config_json)
+    # Kept out of the system's log
+    shown = {k: v for k, v in config_json.items() if k != "api_key_hash"}
+    Logger.info("Retrieved Config %s", shown)
     config_dict = {}
     config_dict["c_or_f"] = config_json["celsius_or_fahrenheit"]
     config_dict["temp_offset"] = config_json["temp_offset"]

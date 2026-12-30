@@ -1,5 +1,6 @@
 import secrets
 import sqlite3
+import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -7,7 +8,7 @@ from enum import Enum
 from threading import Lock
 from typing import Optional
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ConfigDict
 
@@ -17,11 +18,12 @@ from enviroApi.data import SensorData, Values
 from enviroApi.data.history import History
 from enviroApi.hardware.sensors import READ_ERRORS, Sensors
 from enviroApi.math import sensor_calculation
-from enviroApi.options import Options
+from enviroApi.options import Options, hash_key, parse_options
 
 GAS_DEFAULT_SECONDS = 86400  # 1 day
 MAX_ON_SECONDS = 31536000  # 1 year
 HISTORY_MAX_ROWS = 10000
+CONFIRM_SECONDS = 60
 UNITS = Variable_Units()
 ENDPOINTS = {
     "CPU": ["/cpu"],
@@ -38,19 +40,20 @@ ENDPOINTS = {
 async def lifespan(app: FastAPI):
     """Connects to the hardware when the server starts, rather than on import"""
     state = app.state
-    options = getattr(state, "options", None) or Options()
+    options = getattr(state, "options", None) or parse_options([])
     config = retrieve_config(options.config)
     if options.altitude is not None:
         config = replace(config, altitude=options.altitude)
     if options.noise:
         config = replace(config, enable_noise=True)
-    state.api_key = options.api_key
+    state.api_key_hash = options.api_key_hash
     state.sensors = Sensors(config)
     state.sensor_data = SensorData()
     state.calculation = sensor_calculation(config)
     # Requests run in threads, but the sensors share one I2C bus
     state.sensor_lock = Lock()
     state.history = _open_history(options)
+    state.delete_code = DeleteCode()
     display = _open_display() if options.lcd else None
 
     repeaters = []
@@ -75,6 +78,33 @@ async def lifespan(app: FastAPI):
             display.turn_off()
         if state.history:
             state.history.close()
+
+
+class DeleteCode:
+    """The code that confirms deleting the history. It works once, for a short time"""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._code = None
+        self._expires = 0.0
+
+    def create(self) -> str:
+        """Returns a new code, which replaces the previous one"""
+        with self._lock:
+            self._code = secrets.token_hex(4)
+            self._expires = time.monotonic() + CONFIRM_SECONDS
+            return self._code
+
+    def use(self, code: str) -> bool:
+        """Returns whether code is right and in time. If so, it can't be used again"""
+        with self._lock:
+            if self._code is None or time.monotonic() > self._expires:
+                return False
+            code = code.strip().lower()
+            if not secrets.compare_digest(code.encode(), self._code.encode()):
+                return False
+            self._code = None
+            return True
 
 
 def _open_history(options: Options) -> Optional[History]:
@@ -140,8 +170,8 @@ def _check_api_key(
         )
     ),
 ) -> None:
-    expected = request.app.state.api_key
-    if expected and not secrets.compare_digest((key or "").encode(), expected.encode()):
+    expected = request.app.state.api_key_hash
+    if expected and not secrets.compare_digest(hash_key(key or ""), expected):
         raise HTTPException(401, "Missing or wrong X-API-Key header")
 
 
@@ -163,7 +193,7 @@ router = APIRouter(
 @app.get("/")
 async def root():
     """Shows that the API is running. It never needs an API key"""
-    return {"message": "Hello World"}
+    return {"message": "What you want?"}
 
 
 @router.get("/temperature")
@@ -428,8 +458,56 @@ def history(
     return {
         "sensor": sensor.value,
         "unit": UNITS.Dict[sensor.value],
-        "readings": [{"time": time, "value": value} for time, value in rows],
+        "readings": [{"time": when, "value": value} for when, value in rows],
     }
+
+
+class HistoryDeletion(BaseModel):
+    deleted: bool
+    confirm: Optional[str] = None
+    expires_in_seconds: Optional[int] = None
+
+
+@router.delete(
+    "/history",
+    response_model=HistoryDeletion,
+    responses={
+        202: {"description": "Nothing is deleted yet. Repeat with the confirm code"},
+        400: {"description": "The confirm code is wrong, used or expired"},
+    },
+)
+def delete_history(
+    request: Request,
+    response: Response,
+    confirm: Optional[str] = Query(
+        None, description="The code from calling this without one, within 60 seconds"
+    ),
+) -> dict:
+    """Permanently deletes every saved reading, after you confirm it
+
+    The first call deletes nothing, and returns a code. Call it again within 60 seconds
+    with confirm set to that code. Saving then continues in a new, empty database.
+    """
+    state = request.app.state
+    if state.history is None:
+        raise HTTPException(503, "History is not being saved")
+    if confirm is None:
+        response.status_code = 202
+        return {
+            "deleted": False,
+            "confirm": state.delete_code.create(),
+            "expires_in_seconds": CONFIRM_SECONDS,
+        }
+    if not state.delete_code.use(confirm):
+        raise HTTPException(
+            400, "Nothing was deleted: the confirm code is wrong, used or expired"
+        )
+    try:
+        state.history.delete()
+    except (OSError, sqlite3.Error) as error:
+        Logger.error("Failed to delete the history: %s", error)
+        raise HTTPException(503, "Failed to delete the history")
+    return {"deleted": True}
 
 
 class GasStatus(BaseModel):

@@ -57,6 +57,8 @@ def main(arguments: Optional[list] = None) -> None:
         port=options.port,
         # Otherwise a request could claim to be from another address
         proxy_headers=False,
+        ssl_certfile=options.https_certificate,
+        ssl_keyfile=options.https_key,
     )
 
 

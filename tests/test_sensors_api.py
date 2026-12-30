@@ -73,7 +73,7 @@ def test_failed_sensor_does_not_stop_others(drivers, error):
 
 def test_temperature_endpoint(drivers):
     with TestClient(app) as client:
-        assert client.get("/").json() == {"message": "Hello World"}
+        assert client.get("/").json() == {"message": "What you want?"}
         response = client.get("/temperature")
         assert response.status_code == 200
         body = response.json()

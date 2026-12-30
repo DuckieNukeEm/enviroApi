@@ -1,8 +1,10 @@
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from enviroApi import api
 from enviroApi.api import app
 from enviroApi.background import Repeater
 from enviroApi.data import SensorData, Values
@@ -91,6 +93,67 @@ def test_history_off_or_unusable(make_client, tmp_path):
     with make_client(db=str(tmp_path)) as client:  # a folder, not a file
         assert client.get("/history?sensor=light").status_code == 503
         assert client.get("/light").status_code == 200
+
+
+def test_delete_starts_a_new_file(path):
+    history = History(path, 1)
+    history.add(light(1))
+    history.delete()
+    assert history.query("light") == []
+    history.add(light(2))
+    history.close()
+    history = History(path, 1)
+    assert [value for _, value in history.query("light")] == [2]
+    history.close()
+
+
+def test_deleting_needs_the_code(make_client, path, monkeypatch):
+    def saved():
+        return [value for _, value in app.state.history.query("light")]
+
+    def delete(code=None):
+        return client.delete("/history", params={"confirm": code} if code else {})
+
+    with make_client(db=path) as client:
+        wait_for(saved)
+        first = delete()
+        assert first.status_code == 202
+        old = first.json()["confirm"]
+        assert first.json() == {
+            "deleted": False,
+            "confirm": old,
+            "expires_in_seconds": 60,
+        }
+        assert re.fullmatch("[0-9a-f]{8}", old)
+        code = delete().json()["confirm"]
+        for wrong in (old, "00", "é", "confirm"):
+            assert delete(wrong).status_code == 400
+        assert client.delete("/history?confirm=").status_code == 400
+        assert saved()
+
+        assert delete(code.upper()).json()["deleted"] is True
+        assert saved() == []
+        assert delete(code).status_code == 400
+        app.state.history.add(light(5))
+        assert saved() == [5]
+
+        # Too late, and then just in time
+        now = time.monotonic()
+        clock = [now]
+        monkeypatch.setattr(api.time, "monotonic", lambda: clock[0])
+        code = delete().json()["confirm"]
+        clock[0] = now + 61
+        assert delete(code).status_code == 400
+        assert saved() == [5]
+        code = delete().json()["confirm"]
+        clock[0] += 59
+        assert delete(code).status_code == 200
+        assert saved() == []
+
+
+def test_deleting_without_history(make_client):
+    with make_client() as client:
+        assert client.delete("/history").status_code == 503
 
 
 def test_memory_is_limited():

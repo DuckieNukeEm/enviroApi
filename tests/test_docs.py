@@ -1,11 +1,12 @@
 """Checks that the documentation covers everything a user can call, set or read"""
 
+import json
 import re
 from pathlib import Path
 
 from enviroApi.api import app
 from enviroApi.config import Variable_Units
-from enviroApi.options import API_KEY_VARIABLE, build_parser
+from enviroApi.options import API_KEY_VARIABLE, BUILT_IN_CONFIG, build_parser
 
 DOCS = Path(__file__).parent.parent / "docs"
 PAGES = {page.stem: page.read_text(encoding="utf-8") for page in DOCS.glob("*.md")}
@@ -26,6 +27,11 @@ def test_every_option_is_explained():
     options = {o for o in options if o.startswith("--")} - {"--help"}
     rows = set(re.findall(r"^\| `([\w-]+)` \|", PAGES["options"], re.M))
     assert options | {API_KEY_VARIABLE} <= rows
+
+
+def test_every_setting_is_explained():
+    names = set(re.findall(r"`(\w+)`", PAGES["options"]))
+    assert set(json.loads(BUILT_IN_CONFIG.read_text())) <= names
 
 
 def test_every_reading_is_explained():

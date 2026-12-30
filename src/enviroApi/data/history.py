@@ -22,8 +22,13 @@ class History:
         self._keep_seconds = keep_days * DAY_SECONDS
         self._next_prune = 0.0
         self._lock = Lock()
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(path, check_same_thread=False)
+        self._path = Path(path).resolve()
+        self._open()
+        Logger.info("Saving history in %s", path)
+
+    def _open(self) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(self._path, check_same_thread=False)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS readings ("
@@ -31,7 +36,6 @@ class History:
             "PRIMARY KEY (sensor, time)) WITHOUT ROWID"
         )
         self._db.commit()
-        Logger.info("Saving history in %s", path)
 
     def add(self, readings: list, now: Optional[float] = None) -> None:
         """Saves a list of Values, all with the same time (seconds since 1970, UTC)"""
@@ -74,6 +78,17 @@ class History:
         if start is None:
             rows.reverse()
         return [(datetime.fromtimestamp(t, timezone.utc), value) for t, value in rows]
+
+    def delete(self) -> None:
+        """Deletes the file with every saved reading, and starts a new one"""
+        with self._lock:
+            self._db.close()
+            try:
+                for suffix in ("", "-wal", "-shm"):
+                    Path(f"{self._path}{suffix}").unlink(missing_ok=True)
+            finally:
+                self._open()
+        Logger.warning("Deleted the saved history")
 
     def close(self) -> None:
         with self._lock:

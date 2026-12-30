@@ -10,7 +10,7 @@ Usage: ./setup.sh [install|configure|restart|status|uninstall] [options]
 
   install     Install enviroApi and start it, now and whenever the Pi starts (default)
   configure   Change the settings, and restart
-  restart     Restart, such as after changing a file by hand
+  restart     Restart, such as after changing config.json by hand
   status      Show whether it's running, and which sensors it found
   uninstall   Remove it
 
@@ -107,7 +107,7 @@ set_locations() {
         APP=$SYSTEM_APP
         UNIT=$SYSTEM_UNIT
         COMMAND=$ROOT/usr/local/bin/enviroapi
-        SETTINGS=$ROOT/etc/default/enviroapi
+        OLD_SETTINGS=$ROOT/etc/default/enviroapi
         CONFIG=$ROOT/etc/enviroapi/config.json
         STATE=$ROOT/var/lib/enviroapi
         TEMPLATE=deploy/enviroapi.service.in
@@ -116,7 +116,7 @@ set_locations() {
         APP=$USER_APP
         UNIT=$USER_UNIT
         COMMAND=$HOME/.local/bin/enviroapi
-        SETTINGS=$HOME/.config/enviroapi/settings
+        OLD_SETTINGS=$HOME/.config/enviroapi/settings
         CONFIG=$HOME/.config/enviroapi/config.json
         STATE=$HOME/.local/state/enviroapi
         TEMPLATE=deploy/enviroapi-user.service.in
@@ -218,6 +218,19 @@ check() {
     return 1
 }
 
+# Checks a whole config.json. For a system install it's done as root, as only root and
+# the service can read some of the files
+check_config() {
+    local message
+    message=$(privileged env PYTHONPATH="$PWD/src" PYTHONDONTWRITEBYTECODE=1 \
+        "$PYTHON" -m enviroApi.options --config "$1" 2>&1) ||
+        fail "${message##*error: }"
+}
+
+hash_key() {
+    "$PYTHON" -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
+}
+
 # ask_option VARIABLE "Question" [options before the value...]
 ask_option() {
     local name=$1 question=$2 previous=${!1}
@@ -248,21 +261,59 @@ word_after() {
     done
 }
 
-# Fills in the settings from the settings file, or the defaults if there isn't one
+# Fills in the settings from config.json, or the defaults if there isn't one. An install
+# from before they were in config.json has them in a separate settings file
 load_settings() {
-    network=127.0.0.1 port=8000 altitude=0 api_key=
-    history=y db=$STATE/history.db log_interval=60 keep_days=365
-    lcd=n lcd_refresh=60 noise=n
-    settings_exist=
-    if ! privileged test -e "$SETTINGS"; then
-        local suggested
-        suggested=$(suggest_network)
-        network=${suggested:-$network}
-        return
-    fi
-    settings_exist=1
+    network= port=8000 altitude=0 api_key= api_key_hash=
+    history=n db=$STATE/history.db log_interval=60 keep_days=365
+    lcd=n lcd_refresh=60 noise=n https=n https_certificate= https_key=
+    config_exists= old_install=
     local contents name value
-    contents=$(privileged cat "$SETTINGS") || fail "could not read $SETTINGS"
+    if privileged test -e "$CONFIG"; then
+        config_exists=1
+        privileged cat "$CONFIG" >"$work/current.json" || fail "could not read $CONFIG"
+        contents=$("$PYTHON" -c '
+import json, sys
+config = json.load(open(sys.argv[1]))
+# Before they were all in this file, enable_display and altitude were not used
+names = config if "network" in config else {"enable_noise"} & set(config)
+for name in names:
+    value = config[name]
+    print(name, {True: "y", False: "n"}[value] if isinstance(value, bool) else value, sep="=")
+' "$work/current.json" 2>/dev/null) || fail "$CONFIG isn't valid JSON. Fix it, then try again"
+        while IFS='=' read -r name value; do
+            case $name in
+                network) network=$value ;;
+                port) port=$value ;;
+                altitude) altitude=$value ;;
+                enable_noise) noise=$value ;;
+                enable_display) lcd=$value ;;
+                lcd_refresh) lcd_refresh=$value ;;
+                enable_history) history=$value ;;
+                history_file) value_or db "$value" ;;
+                log_interval) log_interval=$value ;;
+                keep_days) keep_days=$value ;;
+                api_key_hash) api_key_hash=$value ;;
+                https_certificate) https_certificate=$value ;;
+                https_key) https_key=$value ;;
+            esac
+        done <<<"$contents"
+        [[ -z $https_certificate$https_key ]] || https=y
+    fi
+    [[ -z $network ]] || return 0
+    if privileged test -e "$OLD_SETTINGS"; then
+        old_install=1
+        load_old_settings
+    else
+        history=y
+        network=$(suggest_network)
+    fi
+    network=${network:-127.0.0.1}
+}
+
+load_old_settings() {
+    local contents name value
+    contents=$(privileged cat "$OLD_SETTINGS") || fail "could not read $OLD_SETTINGS"
     while IFS='=' read -r name value; do
         value=${value#\"}
         value=${value%\"}
@@ -270,18 +321,21 @@ load_settings() {
             ENVIROAPI_NETWORK) network=$value ;;
             ENVIROAPI_PORT) port=$value ;;
             ENVIROAPI_ALTITUDE) altitude=$value ;;
-            ENVIROAPI_API_KEY) api_key=$value ;;
+            ENVIROAPI_API_KEY)
+                api_key=$value
+                [[ -z $value ]] || api_key_hash=$(printf '%s' "$value" | hash_key)
+                ;;
             ENVIROAPI_HISTORY_OPTIONS)
-                [[ -n $value ]] && history=y || history=n
+                [[ -z $value ]] || history=y
                 value_or db "$(word_after --db "$value")"
                 value_or log_interval "$(word_after --log-interval "$value")"
                 value_or keep_days "$(word_after --keep-days "$value")"
                 ;;
             ENVIROAPI_NOISE_OPTIONS)
-                [[ " $value " == *" --noise "* ]] && noise=y || noise=n
+                [[ " $value " != *" --noise "* ]] || noise=y
                 ;;
             ENVIROAPI_LCD_OPTIONS)
-                [[ " $value " == *" --lcd "* ]] && lcd=y || lcd=n
+                [[ " $value " != *" --lcd "* ]] || lcd=y
                 value_or lcd_refresh "$(word_after --lcd-refresh "$value")"
                 ;;
         esac
@@ -348,40 +402,139 @@ ask_settings() {
         noise=n
     fi
 
+    ask_api_key
+    ask_https
+}
+
+# Who can use the API without a key
+who() {
+    if [[ $network == 127.* ]]; then
+        say "any program or user on this Pi"
+    elif [[ $network == 0.0.0.0* ]]; then
+        say "any device that can reach this Pi"
+    else
+        say "any device in $network"
+    fi
+}
+
+ask_api_key() {
+    local saved= microphone=
+    [[ $history == n ]] || saved=", and your saved readings"
+    [[ $noise == n ]] || microphone=" and the microphone"
     say ""
     say "An API key is a password that every request has to include."
-    if [[ -n $api_key ]]; then
-        confirm "Keep your current API key?" y || api_key=
+    say "WARNING: without an API key, $(who) can:"
+    say "  - read every sensor$saved"
+    [[ $history == n ]] || say "  - permanently delete all of your saved readings"
+    say "  - turn the gas heater$microphone on or off"
+    [[ $history == n ]] ||
+        say "The code needed to delete readings only prevents accidents. Anyone who asks gets one."
+    say "With a key, only requests that include it can do these things. See docs/security.md"
+    if [[ $api_key_hash ]] && ! confirm "Keep your current API key?" y; then
+        api_key= api_key_hash=
     fi
-    if [[ -z $api_key ]] && confirm "Create a new API key?" n; then
+    if [[ -z $api_key_hash ]] && confirm "Create an API key?" n; then
         api_key=$("$PYTHON" -c 'import secrets; print(secrets.token_urlsafe(24))')
+        api_key_hash=$(printf '%s' "$api_key" | hash_key)
         new_key=1
     fi
 }
 
-write_settings() {
-    local history_options= lcd_options= noise_options=
-    [[ $history == n ]] || history_options="--db $db --log-interval $log_interval --keep-days $keep_days"
-    [[ $lcd == n ]] || lcd_options="--lcd --lcd-refresh $lcd_refresh"
-    [[ $noise == n ]] || noise_options=--noise
-    # Keeps the comments from the example file
-    while IFS= read -r line; do
-        case $line in
-            ENVIROAPI_NETWORK=*) line="ENVIROAPI_NETWORK=$network" ;;
-            ENVIROAPI_PORT=*) line="ENVIROAPI_PORT=$port" ;;
-            ENVIROAPI_ALTITUDE=*) line="ENVIROAPI_ALTITUDE=$altitude" ;;
-            ENVIROAPI_HISTORY_OPTIONS=*) line="ENVIROAPI_HISTORY_OPTIONS=\"$history_options\"" ;;
-            ENVIROAPI_LCD_OPTIONS=*) line="ENVIROAPI_LCD_OPTIONS=\"$lcd_options\"" ;;
-            ENVIROAPI_NOISE_OPTIONS=*) line="ENVIROAPI_NOISE_OPTIONS=\"$noise_options\"" ;;
-            ENVIROAPI_API_KEY=*) line="ENVIROAPI_API_KEY=$api_key" ;;
-        esac
-        printf '%s\n' "$line"
-    done <deploy/enviroapi.env >"$work/settings"
+ask_https() {
+    say ""
+    say "HTTPS encrypts the readings and your API key on the network. If you say yes, plain"
+    say "http:// stops working. You need your own certificate: enviroApi doesn't create,"
+    say "install or renew one."
+    while confirm "Use HTTPS only?" "$https"; do
+        https=y
+        ask https_certificate "Full path of the certificate file (PEM, with any intermediate certificates)"
+        ask https_key "Full path of its private key file (PEM, without a password)"
+        ! check_https || return 0
+    done
+    https=n https_certificate= https_key=
+}
 
-    step "Saving the settings in $SETTINGS"
-    grep -E '^ENVIROAPI_' "$work/settings" | sed -E 's/(API_KEY=).+/\1(hidden)/'
-    [[ ! $settings_exist ]] || run_privileged cp -p "$SETTINGS" "$SETTINGS.bak"
-    run_privileged install -D -m 600 "$work/settings" "$SETTINGS"
+check_https() {
+    local path message=
+    for path in "$https_certificate" "$https_key"; do
+        if [[ $path != /* ]]; then
+            message="enter the full path of both files, starting with /"
+        elif [[ $kind == system && $(realpath -m -- "$path") =~ ^/(home|root|run/user)/ ]]; then
+            message="the service can't open files in /home or /root. Put them somewhere like /etc/enviroapi"
+        fi
+    done
+    if [[ -z $message ]]; then
+        message=$(privileged env PYTHONPATH="$PWD/src" PYTHONDONTWRITEBYTECODE=1 \
+            "$PYTHON" -m enviroApi.options \
+            --https-certificate "$https_certificate" --https-key "$https_key" 2>&1) && return
+    fi
+    say "  ${message##*error: }"
+    [[ ! $yes ]] || fail "the HTTPS files can't be used"
+    return 1
+}
+
+# Creates the account that a system service runs as, and checks it can use your files
+prepare_account() {
+    [[ $kind == system ]] || return 0
+    getent passwd "$SERVICE" >/dev/null ||
+        run_privileged useradd --system --user-group --no-create-home \
+            --home-dir /nonexistent --shell /usr/sbin/nologin "$SERVICE"
+    [[ $https == y && ! $dry_run ]] || return 0
+    local path
+    for path in "$https_certificate" "$https_key"; do
+        privileged runuser -u "$SERVICE" -- test -r "$path" ||
+            fail "the $SERVICE account can't read $path. Your settings weren't changed.
+To let it, run the following, and make sure it can open the folder too. Then try again:
+  sudo chgrp $SERVICE '$path' && sudo chmod 640 '$path'"
+    done
+}
+
+write_settings() {
+    [[ $config_exists ]] || cp src/enviroApi/config/config.json "$work/current.json"
+    # Keeps settings it doesn't know, and adds any that are missing
+    "$PYTHON" - "$work/current.json" src/enviroApi/config/config.json "$work/config.json" \
+        "network=$network" "port=$port" "altitude=$altitude" "enable_noise=$noise" \
+        "enable_display=$lcd" "lcd_refresh=$lcd_refresh" "enable_history=$history" \
+        "history_file=$db" "log_interval=$log_interval" "keep_days=$keep_days" \
+        "api_key_hash=$api_key_hash" "https_certificate=$https_certificate" \
+        "https_key=$https_key" <<'PYTHON_CODE'
+import json, sys
+
+current, built_in, result, *answers = sys.argv[1:]
+with open(built_in) as file:
+    defaults = json.load(file)
+with open(current) as file:
+    config = json.load(file)
+config = {**{k: config.get(k, v) for k, v in defaults.items()}, **config}
+for answer in answers:
+    name, value = answer.split("=", 1)
+    if isinstance(defaults[name], bool):
+        value = value == "y"
+    elif isinstance(defaults[name], int):
+        value = float(value)
+        value = int(value) if value.is_integer() else value
+    config[name] = value
+with open(result, "w") as file:
+    json.dump(config, file, indent=2)
+    file.write("\n")
+PYTHON_CODE
+    check_config "$work/config.json"
+
+    step "Saving the settings in $CONFIG"
+    sed -E 's/("api_key_hash": ").+"/\1(hidden)"/' "$work/config.json"
+    [[ ! $config_exists ]] || run_privileged cp -p "$CONFIG" "$CONFIG.bak"
+    run_privileged install -D -m 600 "$work/config.json" "$CONFIG"
+    if [[ $kind == system ]]; then
+        run_privileged chown "root:$SERVICE" "$CONFIG"
+        run_privileged chmod 640 "$CONFIG"
+    fi
+    if [[ ${new_key:-} && ! $dry_run ]]; then
+        say ""
+        say "Your API key: $api_key"
+        say "This is the only time it's shown, and it can't be recovered. Save it now if you want it."
+        say "Requests need it in an X-API-Key header."
+        read -r -p "Press Enter to continue " || true
+    fi
 }
 
 check_port() {
@@ -478,10 +631,6 @@ install_package() {
     run_privileged "$APP/bin/python" -m pip install --quiet --disable-pip-version-check "$PWD"
     run_privileged mkdir -p "$(dirname "$COMMAND")"
     run_privileged ln -sfn "$APP/bin/enviroapi" "$COMMAND"
-    # Kept when updating, as it can have your changes
-    if [[ ! -e $CONFIG ]]; then
-        run_privileged install -D -m 644 src/enviroApi/config/config.json "$CONFIG"
-    fi
 }
 
 install_service() {
@@ -491,13 +640,9 @@ install_service() {
         for group in $GROUPS_NEEDED; do
             ! getent group "$group" >/dev/null || groups+="$group "
         done
-        getent passwd "$SERVICE" >/dev/null ||
-            run_privileged useradd --system --user-group --no-create-home \
-                --home-dir /nonexistent --shell /usr/sbin/nologin "$SERVICE"
     fi
     text=$(<"$TEMPLATE")
     text=${text//@GROUPS@/${groups% }}
-    text=${text//@SETTINGS@/$SETTINGS}
     text=${text//@CONFIG@/$CONFIG}
     text=${text//@APP@/$APP}
     printf '%s\n' "$text" >"$work/service"
@@ -512,20 +657,48 @@ install_service() {
         run loginctl enable-linger
         run touch "$APP/enabled-linger"
     fi
+    # Its settings are in config.json now
+    if [[ $old_install ]]; then
+        run_privileged rm -f -- "$OLD_SETTINGS" "$OLD_SETTINGS.bak"
+    fi
 }
+
+web_scheme() { [[ $https == y ]] && say https || say http; }
 
 # Calls the API from this Pi. The key goes through stdin, so other users can't see it
 call_api() {
+    local options=(--silent --fail --max-time 10)
+    # Your certificate is for the Pi's name, not for 127.0.0.1
+    [[ $https == n ]] || options+=(--insecure)
     printf 'X-API-Key: %s\n' "$api_key" |
-        curl --silent --fail --max-time 10 -H @- "http://127.0.0.1:$port$1"
+        curl "${options[@]}" -H @- "$(web_scheme)://127.0.0.1:$port$1"
 }
 
 show_sensors() {
     local sensors
-    if ! sensors=$(call_api /sensors); then
+    if ! call_api / >/dev/null; then
         say "It isn't answering. To see why, run: $LOG_COMMAND"
         return 1
     fi
+    if [[ $api_key_hash && -z $api_key ]]; then
+        # Only its fingerprint is saved
+        [[ $yes ]] || read -r -s -p "Enter your API key to list the sensors, or press Enter to skip: " api_key || true
+        say ""
+        if [[ -z $api_key ]]; then
+            say "It's running. The sensors aren't listed without your API key."
+            return
+        fi
+        if [[ $(printf '%s' "$api_key" | hash_key) != "$api_key_hash" ]]; then
+            say "It's running, but that isn't its API key, so the sensors aren't listed."
+            say "If you lost the key, create a new one with: ./setup.sh configure"
+            return
+        fi
+    fi
+    if ! sensors=$(call_api /sensors); then
+        say "It's running, but didn't list its sensors. To see why, run: $LOG_COMMAND"
+        return 1
+    fi
+    say "Sensors:"
     "$PYTHON" -c '
 import json, sys
 for sensor in json.load(sys.stdin)["sensors"]:
@@ -536,10 +709,17 @@ for sensor in json.load(sys.stdin)["sensors"]:
 show_address() {
     say ""
     if [[ $network == 127.* ]]; then
-        say "Open this on the Pi: http://127.0.0.1:$port/docs"
+        say "Open this on the Pi: $(web_scheme)://127.0.0.1:$port/docs"
     else
-        say "Open this on a device in $network: http://$(hostname).local:$port/docs"
-        say "If that doesn't work, use the Pi's address: http://$(hostname -I | awk '{print $1}'):$port/docs"
+        say "Open this on a device in $network: $(web_scheme)://$(hostname).local:$port/docs"
+        say "If that doesn't work, use the Pi's address: $(web_scheme)://$(hostname -I | awk '{print $1}'):$port/docs"
+    fi
+    if [[ $https == y ]]; then
+        say "Use a name or address that's in your certificate, or devices will show a warning."
+    fi
+    if [[ -z $api_key_hash ]]; then
+        say ""
+        say "WARNING: there's no API key, so $(who) can use all of the API. See docs/security.md"
     fi
 }
 
@@ -553,13 +733,9 @@ start_service() {
     local attempt
     for ((attempt = 0; attempt < ${ENVIROAPI_START_ATTEMPTS:-60}; attempt++)); do
         if call_api / >/dev/null; then
-            say "It's running. Sensors:"
+            say "It's running."
             show_sensors || true
             show_address
-            if [[ ${new_key:-} ]]; then
-                say ""
-                say "Your API key, which requests need in an X-API-Key header: $api_key"
-            fi
             return
         fi
         sleep 1
@@ -579,6 +755,7 @@ do_install() {
     load_settings
     ask_settings
     check_port
+    prepare_account
     install_package
     write_settings
     install_service
@@ -596,8 +773,11 @@ do_configure() {
     need_install
     prepare_source
     load_settings
+    [[ ! $old_install ]] ||
+        fail "this install is from before the settings moved to config.json. To update it, run ./setup.sh"
     ask_settings
     check_port
+    prepare_account
     write_settings
     start_service
     check_groups
@@ -605,7 +785,10 @@ do_configure() {
 
 do_restart() {
     need_install
+    prepare_source
     load_settings
+    # Otherwise a typing mistake would stop a service that's working
+    [[ $old_install ]] || check_config "$CONFIG"
     start_service
 }
 
@@ -644,7 +827,7 @@ do_uninstall() {
     [[ ! -e $APP/enabled-linger ]] || run loginctl disable-linger
     [[ ! -L $COMMAND ]] || run_privileged rm -f -- "$COMMAND"
     run_privileged rm -rf -- "$APP"
-    run_privileged rm -f -- "$SETTINGS" "$SETTINGS.bak" "$CONFIG"
+    run_privileged rm -f -- "$CONFIG" "$CONFIG.bak" "$OLD_SETTINGS" "$OLD_SETTINGS.bak"
     # Only deletes the folder if it's empty
     [[ ! -d $(dirname "$CONFIG") ]] ||
         run_privileged rmdir --ignore-fail-on-non-empty -- "$(dirname "$CONFIG")"

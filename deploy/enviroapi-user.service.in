@@ -4,8 +4,7 @@
 Description=enviroApi, readings from the Enviro+ over HTTP
 
 [Service]
-EnvironmentFile=@SETTINGS@
-ExecStart=@APP@/bin/enviroapi --config @CONFIG@ --network ${ENVIROAPI_NETWORK} --port ${ENVIROAPI_PORT} --altitude ${ENVIROAPI_ALTITUDE} $ENVIROAPI_HISTORY_OPTIONS $ENVIROAPI_LCD_OPTIONS $ENVIROAPI_NOISE_OPTIONS
+ExecStart=@APP@/bin/enviroapi --config @CONFIG@
 Restart=on-failure
 RestartSec=5
 

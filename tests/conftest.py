@@ -1,5 +1,6 @@
 """Replaces the hardware drivers with fakes, so the tests run without an Enviro+"""
 
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -128,3 +129,37 @@ def make_client(drivers, monkeypatch):
         return TestClient(app)
 
     return make
+
+
+@pytest.fixture(scope="session")
+def certificates(tmp_path_factory):
+    """Throwaway certificates and keys. Each one is a (certificate, key) pair"""
+    folder = tmp_path_factory.mktemp("certificates")
+
+    def openssl(command):
+        subprocess.run(
+            ["openssl", *command.split()], cwd=folder, check=True, capture_output=True
+        )
+
+    curve = "-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -subj /CN=pi.test"
+    openssl(f"req -x509 {curve} -nodes -days 2 -keyout good.key -out good.pem")
+    openssl(f"req -new {curve} -nodes -keyout old.key -out old.csr")
+    (folder / "index").touch()
+    (folder / "ca.cnf").write_text(
+        "[ca]\ndefault_ca=c\n[c]\ndatabase=index\nnew_certs_dir=.\nserial=serial\n"
+        "default_md=sha256\npolicy=p\n[p]\ncommonName=supplied\n"
+    )
+    openssl(
+        "ca -batch -config ca.cnf -create_serial -selfsign -keyfile old.key "
+        "-in old.csr -out old.pem -startdate 20200101000000Z -enddate 20200102000000Z"
+    )
+    openssl("pkey -in good.key -aes256 -passout pass:secret -out locked.key")
+    good, old = str(folder / "good.pem"), str(folder / "old.pem")
+    return SimpleNamespace(
+        good=(good, str(folder / "good.key")),
+        expired=(old, str(folder / "old.key")),
+        mismatched=(good, str(folder / "old.key")),
+        locked=(good, str(folder / "locked.key")),
+        missing=(good, str(folder / "none.key")),
+        not_pem=(str(folder / "ca.cnf"), str(folder / "good.key")),
+    )
