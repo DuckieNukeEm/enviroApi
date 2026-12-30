@@ -36,14 +36,14 @@ setup.sh ── systemd ── enviroapi command (server.py, options.py)
 
 | Module | Purpose |
 |---|---|
-| `enviroApi.options` | Command line options. Uses only the standard library, so `setup.sh` can check answers before installing |
+| `enviroApi.options` | Settings from `config.json` and the command line. Uses only the standard library, so `setup.sh` can check answers before installing |
 | `enviroApi.server` | The `enviroapi` command, and the network check |
 | `enviroApi.api` | Endpoints, and starting and stopping everything (`lifespan`) |
 | `enviroApi.background` | Runs a task repeatedly in a thread |
 | `enviroApi.hardware` | Sensors, gas heater, microphone and LCD |
 | `enviroApi.data` | Readings, recent ones in memory (`SensorData`) and saved ones in SQLite (`history`) |
 | `enviroApi.math` | Corrections and derived values |
-| `enviroApi.config` | `config.json`, variable names and units |
+| `enviroApi.config` | `config.json`, the settings the sensors use, variable names and units |
 
 `src/combined.py` and `src/Northcliff_AQI_Monitor_Gen.py` are the original scripts, kept for reference. The commented-out code in `math` isn't used.
 
@@ -54,7 +54,15 @@ setup.sh ── systemd ── enviroapi command (server.py, options.py)
 - **Import drivers inside a sensor's setup function**, so a missing driver disables only that sensor.
 - **Put endpoints on `router`, not `app`**, so they need the API key.
 - **Turn the gas heater off on shutdown.** `lifespan` does this.
-- `uvicorn enviroApi.api:app` also works, but skips the network check and command line options.
+- **Never log or save an API key**, only its hash. `setup.sh` shows a new key once.
+- `uvicorn enviroApi.api:app` also works, but skips the network check, HTTPS and command line options.
+
+## Add a setting
+
+1. Add it to `config/config.json`, with its default. Updating an install adds it to people's own files.
+2. If it's about how enviroApi runs, add it to `Options` and `FILE_SETTINGS` in `options.py`. If it's about sensors, add it to `Config` and `retrieve_config`.
+3. If setup should ask about it, change `load_settings`, `ask_settings` and `write_settings` in `setup.sh`.
+4. Explain it in `docs/options.md`.
 
 ## Add a sensor
 
@@ -63,7 +71,7 @@ setup.sh ── systemd ── enviroapi command (server.py, options.py)
 3. Add a `Device` to `_sensor_initialization`. This includes it in `/sensors`, `/readings`, the LCD and history.
 4. In `api/__init__.py`, add an endpoint, and add its address to `ENDPOINTS`.
 5. Add a stand-in driver to `tests/conftest.py`, and tests.
-6. Document it. `tests/test_docs.py` fails if an endpoint, option or reading is missing from these pages.
+6. Document it. `tests/test_docs.py` fails if an endpoint, option, setting or reading is missing from these pages.
 
 ## Reference
 
@@ -71,7 +79,7 @@ setup.sh ── systemd ── enviroapi command (server.py, options.py)
 
 ```{eval-rst}
 .. automodule:: enviroApi.options
-   :members: Options, parse_network, parse_options
+   :members: Options, parse_network, parse_options, hash_key, check_certificate
 ```
 
 ### Server

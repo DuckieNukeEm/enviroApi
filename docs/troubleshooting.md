@@ -18,17 +18,30 @@ This shows the last 50 lines. Look for `WARNING` and `ERROR`. Press `q` to leave
 |---|---|
 | Is it running? | `./setup.sh status`. To start it, run `./setup.sh restart` |
 | Does it work on the Pi? | Open `http://127.0.0.1:8000/` on the Pi. If so, the problem is the network or address |
-| Is the address right? | Include `http://` and `:8000`. Some networks don't support `.local` names, so try the Pi's address, from `hostname -I` |
+| Is the address right? | Include `http://` and `:8000`, or `https://` if you turned on [HTTPS](options.md#https). Some networks don't support `.local` names, so try the Pi's address, from `hostname -I` |
 | Same network? | Guest Wi-Fi often can't reach other devices |
 | Is it only for the Pi? | If the network is `127.0.0.1`, other devices can't connect. Run `./setup.sh configure` |
 
 ## I get an error code
 
-**401:** you set an API key, and the request didn't include it. In `/docs`, click **Authorize**. To see or replace the key, open the [settings file](options.md#how-to-change-an-option).
+**401:** you set an API key, and the request didn't include it. In `/docs`, click **Authorize**. The key can't be looked up. If you lost it, run `./setup.sh configure` and create a new one.
+
+**400:** the code for [deleting the history](using-the-api.md#delete-history) was wrong, used or too late. Nothing was deleted.
 
 **403:** your device isn't in the allowed network. Run `./setup.sh configure`.
 
 **503:** a sensor isn't working. Open `/sensors` and look at its `status`, then see below.
+
+## HTTPS doesn't work
+
+- **`http://` doesn't answer:** with HTTPS on, only `https://` works.
+- **The browser shows a warning, or `curl` reports a certificate problem:** the device doesn't trust your certificate, or you used a name or address that isn't in it. Add the certificate to the device, and use the name it was made for.
+- **`has expired`, in the log or from setup:** renew the certificate, then run `./setup.sh restart`.
+- **`can't read`:** the file isn't there, or enviroApi's account can't open it. [HTTPS](options.md#https) shows how to install the files.
+- **`the private key doesn't belong to the certificate`:** the two files are from different certificates.
+- **`the private key needs a password`:** make a copy without one, with `openssl pkey -in old.key -out new.key`, and keep it private.
+
+To go back to `http://`, run `./setup.sh configure`.
 
 ## A sensor is not available
 
@@ -104,6 +117,8 @@ For the microphone, add `audio` to the list too.
 
 **Another program is using the port:** run `./setup.sh` again and choose another port, such as 8001. To see what's using it, run `sudo ss -ltnp`. It could be enviroApi, installed by another user of this Pi. Remove that one first, as two can't share the sensors.
 
+**`isn't valid JSON`, or a message naming a setting:** there's a mistake in [config.json](options.md#configjson), often a missing comma or quote. The previous version is `config.json.bak`.
+
 ## The temperature is wrong
 
 This is common, because the Pi heats the sensor. See [Temperature](understanding-readings.md#temperature).
@@ -117,4 +132,5 @@ This is common, because the Pi heats the sensor. See [Temperature](understanding
 
 - A 503 from `/history` means [saving is off](options.md#saved-readings), or the file couldn't be opened. The log says which.
 - An empty list means nothing was saved for that sensor and time. Check your time zone: `Z` at the end of a time means UTC.
+- Someone may have [deleted it](using-the-api.md#delete-history). The log then says `Deleted the saved history`.
 - Gas is saved only while its heater is on.

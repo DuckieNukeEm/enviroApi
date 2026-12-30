@@ -14,6 +14,7 @@ enviroApi reads the sensors on a [Pimoroni Enviro+](https://shop.pimoroni.com/pr
 | Setting it up on a Pi you know well | [Installing](install.md) and [Options](options.md) |
 | Writing a program that uses the readings | [Using the API](using-the-api.md) |
 | Changing enviroApi itself | [For developers](developers.md) |
+| Sharing your network with others | [Security](security.md) |
 | An AI tool | `llms.txt` in this folder lists every page. A running server describes itself at `/openapi.json` |
 
 If something goes wrong, see [Troubleshooting](troubleshooting.md). Unfamiliar words are in the [Glossary](glossary.md).
@@ -26,6 +27,7 @@ install
 options
 using-the-api
 understanding-readings
+security
 troubleshooting
 glossary
 developers

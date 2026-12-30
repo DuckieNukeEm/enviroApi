@@ -64,7 +64,7 @@ This also changes the corrected humidity.
 
 **What it tells you:** the change matters more than the number. A steady fall over several hours often comes before wind and rain, and a rise often means settled weather.
 
-**What makes it wrong:** `/pressure` won't match a weather report unless you're at sea level. `sea_level_pressure` needs the right [altitude](options.md#all-options). Pressure at normal levels isn't a health concern.
+**What makes it wrong:** `/pressure` won't match a weather report unless you're at sea level. `sea_level_pressure` needs the right [altitude](options.md#configjson). Pressure at normal levels isn't a health concern.
 
 ## Light
 

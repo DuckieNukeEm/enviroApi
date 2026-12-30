@@ -2,7 +2,7 @@
 
 An API lets programs ask for information over the network. You ask by opening an address, and get back text in a format called JSON.
 
-The examples use `http://enviropi1.local:8000`. Replace `enviropi1` with your Pi's name, or its address, such as `192.168.1.75`.
+The examples use `http://enviropi1.local:8000`. Replace `enviropi1` with your Pi's name, or its address, such as `192.168.1.75`. If you turned on [HTTPS](options.md#https), use `https://` instead.
 
 ## Three ways to call it
 
@@ -52,6 +52,7 @@ Allow up to 30 seconds. Requests take turns using the sensors, and a failing par
 | [`DELETE /noise`](#delete-noise) | Turns the microphone off |
 | [`GET /air-quality`](#get-air-quality) | eCO2 and TVOC, with an SGP30 |
 | [`GET /history`](#get-history) | Saved readings |
+| [`DELETE /history`](#delete-history) | Deletes every saved reading, after you confirm |
 
 Except for `/`, `/sensors` and `/history`, every `GET` takes a new measurement.
 
@@ -68,7 +69,7 @@ Most responses are made of readings:
 ### `GET /`
 
 ```json
-{"message": "Hello World"}
+{"message": "What you want?"}
 ```
 
 It never needs an API key, so it's a quick check that enviroApi is running.
@@ -131,7 +132,7 @@ The best choice for room conditions. Each value is a [reading](#a-reading):
 | `temperature`, `humidity` | Corrected for the Pi's heat |
 | `dew_point` | The temperature at which water starts to condense |
 | `sea_level_pressure` | Comparable with weather reports |
-| `altitude` | A plain number: the altitude used, in metres. [Set yours](options.md#all-options) |
+| `altitude` | A plain number: the altitude used, in metres. [Set yours](options.md#configjson) |
 
 ### `GET /temperature`
 
@@ -263,6 +264,38 @@ curl 'http://enviropi1.local:8000/history?sensor=pm2.5&start=2026-12-28T00:00:00
 - Values are as measured, not corrected for the Pi's heat.
 - Only scheduled readings are saved, not the ones you ask for.
 
+### `DELETE /history`
+
+**Permanently deletes every saved reading, from every sensor. This can't be undone.** To prevent accidents, it takes two calls.
+
+1. Ask for a code. Nothing is deleted yet:
+
+   ```
+   curl -X DELETE http://enviropi1.local:8000/history
+   ```
+
+   ```json
+   {"deleted": false, "confirm": "9f3a61c2", "expires_in_seconds": 60}
+   ```
+
+2. Within 60 seconds, send the code back:
+
+   ```
+   curl -X DELETE 'http://enviropi1.local:8000/history?confirm=9f3a61c2'
+   ```
+
+   ```json
+   {"deleted": true, "confirm": null, "expires_in_seconds": null}
+   ```
+
+If you don't send the code, nothing is deleted. A code that's wrong, too late or already used returns a 400, and deletes nothing. Asking for a new code cancels the previous one.
+
+Saving continues in a new, empty file. To stop saving, run `./setup.sh configure`.
+
+```{warning}
+The code prevents accidents, not misuse: anyone who asks gets one. **Without an API key, anyone on your allowed network can delete your readings.** See [Security](security.md).
+```
+
 ## Errors
 
 An error has a status code, and usually a `detail` that explains it:
@@ -273,6 +306,7 @@ An error has a status code, and usually a `detail` that explains it:
 
 | Code | Meaning | What to do |
 |---|---|---|
+| 400 | The code for deleting the history is wrong, used or too late | Ask for a new one. Nothing was deleted |
 | 401 | The API key is missing or wrong | Send the right key in an `X-API-Key` header |
 | 403 | Your device isn't in the allowed network | [Change the network](options.md#network) |
 | 404 | There's no such address | Check the spelling |
@@ -284,5 +318,6 @@ An error has a status code, and usually a `detail` that explains it:
 
 - `/openapi.json` describes every endpoint in a standard format.
 - `GET` never changes anything. `POST` and `DELETE` on `/gas` switch a physical heater, and on `/noise` a microphone, so call them only when asked to.
+- **`DELETE /history` destroys data for good.** Don't send the code unless the user has clearly agreed to delete every saved reading.
 - Asking once a minute is plenty for most uses.
 - Don't present these readings as calibrated, or as proof that air is safe. Include the cautions in [Understanding the readings](understanding-readings.md).

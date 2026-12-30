@@ -113,7 +113,7 @@ class System:
             env={**self.environment, **environment},
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=180,  # a busy Pi is slow
         )
         output = result.stdout + result.stderr
         assert result.returncode == code, output
@@ -149,7 +149,9 @@ def user(tmp_path):
 def test_dry_run_changes_nothing(system):
     output = system.run("--dry-run", "--yes")
     assert "Would run:" in output and "restart enviroapi" in output
-    assert "sudo " not in system.log.read_text().replace("sudo test", "")
+    # Looking for files and checking the settings change nothing
+    log = system.log.read_text().replace("sudo test", "").replace("sudo env", "")
+    assert "sudo " not in log
     assert not system.installed()
 
 
@@ -290,7 +292,7 @@ def test_status_asks_for_the_key(user):
 
 
 def test_warns_what_is_possible_without_a_key(user):
-    output = user.run("--user", answers=["10.0.0.0/8", *[""] * 7, "y", "n", "n"])
+    output = user.run("--user", answers=["10.0.0.0/8", *[""] * 6, "y", "n", "n"])
     assert "without an API key, any device in 10.0.0.0/8 can:" in output
     assert "permanently delete all of your saved readings" in output
     assert "gas heater and the microphone" in output

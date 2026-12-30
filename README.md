@@ -14,6 +14,8 @@ It asks whether to install for the whole Pi (needs `sudo`) or only you, and a fe
 
     curl http://127.0.0.1:8000/readings
 
+**Create an API key when setup offers one.** Without it, anyone on your allowed network can read the sensors, and permanently delete your saved readings. The key is shown only once. See [Security](docs/security.md).
+
 | To | Run |
 |---|---|
 | Change settings | `./setup.sh configure` |
@@ -24,9 +26,10 @@ It asks whether to install for the whole Pi (needs `sudo`) or only you, and a fe
 
 - [Getting started](docs/getting-started.md), for beginners
 - [Installing, updating and removing](docs/install.md)
-- [Options](docs/options.md): network, port, LCD, microphone, saved readings and API key
+- [Options](docs/options.md): network, port, LCD, microphone, saved readings, API key and HTTPS
 - [Using the API](docs/using-the-api.md): every endpoint, with examples
 - [Understanding the readings](docs/understanding-readings.md): what they mean, and when to be concerned
+- [Security](docs/security.md): the risks with and without an API key
 - [Troubleshooting](docs/troubleshooting.md)
 - [For developers](docs/developers.md): structure, tests, and building these pages as a website
 

@@ -36,10 +36,13 @@ The first question is who to install it for. The suggestion depends on your acco
 
 The answer worth changing is your altitude (height above sea level, in metres). A web search for your town's name and "elevation" will find it.
 
+Setup also asks whether to create an API key, which is a password for your readings. Without one, anyone on your network can see your readings, and delete the saved ones. If you create one, **save it when it's shown, because it's shown only once**. [Security](security.md) explains more.
+
 Installing takes a few minutes. At the end you should see something like this:
 
 ```
-It's running. Sensors:
+It's running.
+Sensors:
   CPU         ok                    cpu
   BME280      ok                    temperature, pressure, humidity
   LTR559      ok                    light
@@ -59,6 +62,8 @@ It's normal for the last two sensors not to be `ok`. The SGP30 is a separate add
 ## 4. See your first reading
 
 On a phone or computer on the same network, open the address you were shown. Yours may have a different name from `raspberrypi.ip`.
+
+If you created an API key, click **Authorize** first and enter it.
 
 1. Click **GET /climate**.
 2. Click **Try it out**, then **Execute**.
